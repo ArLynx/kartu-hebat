@@ -322,7 +322,7 @@
 
     {{-- RIWAYAT PENDAFTARAN & LPJ PERIODE SEBELUMNYA --}}
     @if(isset($riwayatPendaftarans) && $riwayatPendaftarans->count() > 0)
-        <section class="card mt-8 p-6 sm:p-8" x-data="{ activeModalPendaftaranId: null }">
+        <section class="card mt-8 p-6 sm:p-8" x-data="{ activeModalPendaftaranId: null, activeDetailPendaftaranId: null }">
             <div class="border-b border-slate-100 pb-4">
                 <h3 class="text-lg font-bold text-navy-950">Riwayat Pendaftaran & Berkas LPJ Beasiswa</h3>
                 <p class="mt-0.5 text-xs text-slate-500">Daftar periode beasiswa yang pernah Anda ikuti beserta status LPJ.</p>
@@ -381,12 +381,30 @@
                                     @endif
                                 </td>
                                 <td>
-                                    <div class="flex items-center gap-2">
+                                    <div class="flex flex-wrap items-center gap-2">
                                         @php
+                                            $hasDetailData = $riwayat->dataPribadi !== null
+                                                || $riwayat->pendidikan !== null
+                                                || $riwayat->orangTua !== null
+                                                || ($riwayat->prestasis && $riwayat->prestasis->isNotEmpty());
+                                            $hasSubmitted = $riwayat->submitted_at !== null
+                                                || $riwayat->application?->submitted_at !== null
+                                                || $riwayat->status === 'submitted'
+                                                || $isApproved;
+                                            $hasPrestasiDocs = $riwayat->prestasis
+                                                && $riwayat->prestasis->contains(fn ($p) => filled($p->dokumen_prestasi));
                                             $hasAnyDocs = ($riwayat->dokumens && $riwayat->dokumens->isNotEmpty())
+                                                || $hasPrestasiDocs
                                                 || ($riwayat->formulirPendaftaran && ($riwayat->formulirPendaftaran->surat_permohonan || $riwayat->formulirPendaftaran->pakta_integritas))
-                                                || ($rLpj && $rLpj->file_path);
+                                                || ($rLpj && $rLpj->file_path)
+                                                || $hasSubmitted;
                                         @endphp
+                                        @if($hasDetailData)
+                                            <button type="button" @click="activeDetailPendaftaranId = {{ $riwayat->id }}" class="btn-secondary !py-1 !px-2.5 text-xs text-slate-700 border-slate-300 hover:bg-slate-50" title="Lihat Detail Data yang Diisi">
+                                                <x-icon name="eye" class="h-3.5 w-3.5 mr-1 inline" />
+                                                Detail Data
+                                            </button>
+                                        @endif
                                         @if($hasAnyDocs)
                                             <button type="button" @click="activeModalPendaftaranId = {{ $riwayat->id }}" class="btn-secondary !py-1 !px-2.5 text-xs text-brand-800 border-brand-300 hover:bg-brand-50" title="Lihat Dokumen Arsip Persyaratan & Formulir">
                                                 <x-icon name="folder" class="h-3.5 w-3.5 mr-1 inline" />
@@ -397,12 +415,6 @@
                                             <a href="{{ route('mahasiswa.lpj.file', ['pendaftaran_id' => $riwayat->id, 'download' => 1]) }}" class="btn-secondary !py-1 !px-2.5 text-xs" title="Unduh Berkas LPJ">
                                                 <x-icon name="document" class="h-3.5 w-3.5 mr-1 inline" />
                                                 Berkas LPJ
-                                            </a>
-                                        @endif
-                                        @if($riwayat->status === 'submitted' || $isApproved)
-                                            <a href="{{ route('mahasiswa.bukti-pendaftaran.pdf', ['pendaftaran_id' => $riwayat->id]) }}" class="btn-secondary !py-1 !px-2.5 text-xs" title="Cetak Bukti Pendaftaran">
-                                                <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
-                                                Bukti
                                             </a>
                                         @endif
                                     </div>
@@ -418,9 +430,17 @@
                 @php
                     $rLpj = $riwayat->laporanPertanggungjawaban;
                     $isApproved = $riwayat->status === 'approved' || ($riwayat->application && $riwayat->application->status === \App\Enums\ApplicationStatus::DITERIMA);
+                    $hasSubmitted = $riwayat->submitted_at !== null
+                        || $riwayat->application?->submitted_at !== null
+                        || $riwayat->status === 'submitted'
+                        || $isApproved;
+                    $prestasiWithDocs = ($riwayat->prestasis ?? collect())
+                        ->filter(fn ($p) => filled($p->dokumen_prestasi));
                     $hasAnyDocs = ($riwayat->dokumens && $riwayat->dokumens->isNotEmpty())
+                        || $prestasiWithDocs->isNotEmpty()
                         || ($riwayat->formulirPendaftaran && ($riwayat->formulirPendaftaran->surat_permohonan || $riwayat->formulirPendaftaran->pakta_integritas))
-                        || ($rLpj && $rLpj->file_path);
+                        || ($rLpj && $rLpj->file_path)
+                        || $hasSubmitted;
                 @endphp
                 @if($hasAnyDocs)
                     <div x-show="activeModalPendaftaranId === {{ $riwayat->id }}"
@@ -474,6 +494,42 @@
                                                     </a>
                                                 @endif
                                                 <a href="{{ route('mahasiswa.dokumen.download', $dokumen) }}" download="{{ $dokumen->nama_file_asli ?: 'dokumen.pdf' }}" class="btn-primary !py-1.5 !px-3 text-xs bg-brand-700 hover:bg-brand-800">
+                                                    <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
+                                                    Unduh
+                                                </a>
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                @endif
+
+                                {{-- 1B. SERTIFIKAT PRESTASI / ORGANISASI (NON-AKADEMIK) --}}
+                                @if($prestasiWithDocs->isNotEmpty())
+                                    @foreach($prestasiWithDocs as $prestasiDoc)
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 transition hover:bg-white hover:shadow-sm">
+                                            <div class="min-w-0 flex-1">
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <span class="font-bold text-sm text-slate-800">{{ $prestasiDoc->nama_prestasi ?: 'Sertifikat Prestasi' }}</span>
+                                                    <span class="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 uppercase">
+                                                        Sertifikat Prestasi
+                                                    </span>
+                                                </div>
+                                                <p class="truncate text-xs text-slate-600 mt-1 font-mono">
+                                                    {{ basename($prestasiDoc->dokumen_prestasi) }}
+                                                </p>
+                                                <p class="text-[11px] text-slate-500 mt-0.5">
+                                                    {{ collect([
+                                                        $prestasiDoc->tingkat ? (\App\Models\Prestasi::TINGKAT_OPTIONS[$prestasiDoc->tingkat] ?? ucfirst($prestasiDoc->tingkat)) : null,
+                                                        $prestasiDoc->peringkat ? $prestasiDoc->peringkat_label : null,
+                                                        $prestasiDoc->tahun,
+                                                    ])->filter()->implode(' • ') ?: 'Berkas prestasi / organisasi' }}
+                                                </p>
+                                            </div>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <a href="{{ route('mahasiswa.prestasi.download', [$prestasiDoc, 'preview' => 1]) }}" target="_blank" rel="noopener" class="btn-secondary !py-1.5 !px-3 text-xs bg-white hover:bg-slate-50">
+                                                    <x-icon name="eye" class="h-3.5 w-3.5 mr-1 inline" />
+                                                    Lihat
+                                                </a>
+                                                <a href="{{ route('mahasiswa.prestasi.download', $prestasiDoc) }}" class="btn-primary !py-1.5 !px-3 text-xs bg-brand-700 hover:bg-brand-800">
                                                     <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
                                                     Unduh
                                                 </a>
@@ -573,7 +629,7 @@
                                 @endif
 
                                 {{-- 5. BUKTI PENDAFTARAN RESMI --}}
-                                @if($riwayat->status === 'submitted' || $isApproved)
+                                @if($hasSubmitted)
                                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 transition hover:bg-white hover:shadow-sm">
                                         <div class="min-w-0 flex-1">
                                             <div class="flex items-center gap-2">
@@ -590,6 +646,10 @@
                                             </p>
                                         </div>
                                         <div class="flex items-center gap-2 shrink-0">
+                                            <a href="{{ route('mahasiswa.bukti-pendaftaran.index', ['pendaftaran_id' => $riwayat->id]) }}" target="_blank" rel="noopener" class="btn-secondary !py-1.5 !px-3 text-xs bg-white hover:bg-slate-50">
+                                                <x-icon name="eye" class="h-3.5 w-3.5 mr-1 inline" />
+                                                Lihat
+                                            </a>
                                             <a href="{{ route('mahasiswa.bukti-pendaftaran.pdf', ['pendaftaran_id' => $riwayat->id]) }}" download="bukti-pendaftaran-{{ $riwayat->nomor_pendaftaran }}.pdf" class="btn-primary !py-1.5 !px-3 text-xs bg-brand-700 hover:bg-brand-800">
                                                 <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
                                                 Unduh
@@ -601,6 +661,257 @@
 
                             <div class="mt-5 flex justify-end border-t border-slate-100 pt-3">
                                 <button type="button" @click="activeModalPendaftaranId = null" class="btn-secondary !py-2 !px-4 text-xs">
+                                    Tutup
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                @endif
+            @endforeach
+
+            {{-- MODAL LIHAT DETAIL DATA ISIAN PENDAFTARAN (READ-ONLY) --}}
+            @foreach($riwayatPendaftarans as $riwayat)
+                @php
+                    $rData = $riwayat->dataPribadi;
+                    $rPendidikan = $riwayat->pendidikan;
+                    $rOrangTua = $riwayat->orangTua;
+                    $rPrestasis = $riwayat->prestasis ?? collect();
+                    $hasDetailData = $rData !== null
+                        || $rPendidikan !== null
+                        || $rOrangTua !== null
+                        || $rPrestasis->isNotEmpty();
+                    $isApprovedDetail = $riwayat->status === 'approved' || ($riwayat->application && $riwayat->application->status === \App\Enums\ApplicationStatus::DITERIMA);
+                    $hasSubmittedDetail = $riwayat->submitted_at !== null
+                        || $riwayat->application?->submitted_at !== null
+                        || $riwayat->status === 'submitted'
+                        || $isApprovedDetail;
+                @endphp
+                @if($hasDetailData)
+                    <div x-show="activeDetailPendaftaranId === {{ $riwayat->id }}"
+                         x-cloak
+                         class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+                         @keydown.escape.window="activeDetailPendaftaranId = null">
+                        <div class="w-full max-w-3xl rounded-2xl bg-white p-6 shadow-2xl transition-all"
+                             @click.outside="activeDetailPendaftaranId = null">
+                            <div class="flex items-start justify-between border-b border-slate-100 pb-4">
+                                <div>
+                                    <h3 class="text-lg font-bold text-slate-900">
+                                        Detail Data Pendaftaran — Periode {{ $riwayat->periode?->nama ?? $riwayat->periode?->tahun }}
+                                    </h3>
+                                    <p class="mt-0.5 text-xs text-slate-500">
+                                        No. Pendaftaran: <span class="font-mono font-semibold text-slate-700">{{ $riwayat->nomor_pendaftaran }}</span>
+                                        &bull; {{ $riwayat->kategoriBeasiswa?->nama ?? '-' }} ({{ $riwayat->jalurBeasiswa?->nama ?? '-' }})
+                                    </p>
+                                </div>
+                                <button type="button" @click="activeDetailPendaftaranId = null" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+                                    <x-icon name="x" class="h-5 w-5" />
+                                </button>
+                            </div>
+
+                            <div class="mt-4 max-h-[65vh] space-y-5 overflow-y-auto pr-1 text-xs">
+                                {{-- 1. DATA PRIBADI --}}
+                                @if($rData)
+                                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                                        <h4 class="text-xs font-bold uppercase tracking-wider text-brand-700">Data Pribadi</h4>
+                                        <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Nama Lengkap</dt>
+                                                <dd class="mt-0.5 font-semibold text-slate-900">{{ $rData->nama_lengkap ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">NIK</dt>
+                                                <dd class="mt-0.5 font-mono font-semibold text-slate-900">{{ $rData->nik ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Nomor KK</dt>
+                                                <dd class="mt-0.5 font-mono font-semibold text-slate-900">{{ $rData->nomor_kk ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Nomor Rekening Bank Kalteng</dt>
+                                                <dd class="mt-0.5 font-mono font-semibold text-slate-900">{{ $rData->nomor_rekening ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Tempat, Tanggal Lahir</dt>
+                                                <dd class="mt-0.5 text-slate-900">
+                                                    {{ $rData->tempat_lahir ?: '-' }}{{ $rData->tanggal_lahir ? ', '.$rData->tanggal_lahir->translatedFormat('d F Y') : '' }}
+                                                </dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Jenis Kelamin / Agama</dt>
+                                                <dd class="mt-0.5 text-slate-900">
+                                                    {{ $rData->jenis_kelamin === 'L' ? 'Laki-laki' : ($rData->jenis_kelamin === 'P' ? 'Perempuan' : ($rData->jenis_kelamin ?: '-')) }}
+                                                    / {{ $rData->agama ?: '-' }}
+                                                </dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">No. HP / WhatsApp</dt>
+                                                <dd class="mt-0.5 font-mono text-slate-900">{{ $rData->no_hp ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Kode Pos</dt>
+                                                <dd class="mt-0.5 font-mono text-slate-900">{{ $rData->kode_pos ?: '-' }}</dd>
+                                            </div>
+                                            <div class="sm:col-span-2">
+                                                <dt class="text-[11px] font-semibold text-slate-500">Alamat Lengkap</dt>
+                                                <dd class="mt-0.5 leading-5 text-slate-900">
+                                                    {{ collect([
+                                                        $rData->alamat,
+                                                        $rData->village?->display_name ?? $rData->desa,
+                                                        ($rData->village?->kecamatan?->name ?? $rData->kecamatan) ? 'Kec. '.($rData->village?->kecamatan?->name ?? $rData->kecamatan) : null,
+                                                        $rData->village?->kecamatan?->kabupaten?->name ?? $rData->kabupaten,
+                                                        $rData->provinsi,
+                                                    ])->filter()->implode(', ') ?: '-' }}
+                                                </dd>
+                                            </div>
+                                        </dl>
+                                    </div>
+                                @endif
+
+                                {{-- 2. DATA PENDIDIKAN --}}
+                                @if($rPendidikan)
+                                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                                        <h4 class="text-xs font-bold uppercase tracking-wider text-brand-700">Data Pendidikan</h4>
+                                        <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Perguruan Tinggi</dt>
+                                                <dd class="mt-0.5 font-semibold text-slate-900">{{ $rPendidikan->universitas ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Status / Akreditasi PT</dt>
+                                                <dd class="mt-0.5 text-slate-900">
+                                                    {{ $rPendidikan->status_perguruan_tinggi ?: '-' }}
+                                                    @if($rPendidikan->akreditasi_perguruan_tinggi)
+                                                        &bull; Akreditasi {{ $rPendidikan->akreditasi_perguruan_tinggi }}
+                                                    @endif
+                                                </dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Fakultas</dt>
+                                                <dd class="mt-0.5 text-slate-900">{{ $rPendidikan->fakultas ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Program Studi / Jenjang</dt>
+                                                <dd class="mt-0.5 text-slate-900">{{ $rPendidikan->program_studi ?: '-' }} ({{ $rPendidikan->jenjang ?: '-' }})</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">NIM</dt>
+                                                <dd class="mt-0.5 font-mono font-semibold text-slate-900">{{ $rPendidikan->nim ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Semester / Tahun Masuk</dt>
+                                                <dd class="mt-0.5 text-slate-900">Semester {{ $rPendidikan->semester ?: '-' }} / {{ $rPendidikan->tahun_masuk ?: '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">IPK</dt>
+                                                <dd class="mt-0.5 font-semibold text-slate-900">{{ $rPendidikan->ipk !== null ? number_format((float) $rPendidikan->ipk, 2, ',', '.') : '-' }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt class="text-[11px] font-semibold text-slate-500">Nominal UKT</dt>
+                                                <dd class="mt-0.5 font-semibold text-slate-900">
+                                                    {{ $rPendidikan->nominal_ukt !== null ? 'Rp '.number_format((float) $rPendidikan->nominal_ukt, 0, ',', '.') : '-' }}
+                                                </dd>
+                                            </div>
+                                            @if($rPendidikan->alamat_perguruan_tinggi)
+                                                <div class="sm:col-span-2">
+                                                    <dt class="text-[11px] font-semibold text-slate-500">Alamat Perguruan Tinggi</dt>
+                                                    <dd class="mt-0.5 text-slate-900">{{ $rPendidikan->alamat_perguruan_tinggi }}</dd>
+                                                </div>
+                                            @endif
+                                        </dl>
+                                    </div>
+                                @endif
+
+                                {{-- 3. DATA ORANG TUA / WALI --}}
+                                @if($rOrangTua)
+                                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                                        <h4 class="text-xs font-bold uppercase tracking-wider text-brand-700">Data Orang Tua / Wali</h4>
+                                        <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                            <div class="rounded-lg border border-slate-200/80 bg-white p-3">
+                                                <p class="text-[11px] font-bold uppercase text-slate-500">Ayah</p>
+                                                <p class="mt-1 font-semibold text-slate-900">{{ $rOrangTua->nama_ayah ?: '-' }}</p>
+                                                <p class="mt-0.5 text-slate-600">Status: {{ $rOrangTua->status_ayah ? ucfirst($rOrangTua->status_ayah) : '-' }}</p>
+                                                @if($rOrangTua->nik_ayah)
+                                                    <p class="mt-0.5 font-mono text-slate-600">NIK: {{ $rOrangTua->nik_ayah }}</p>
+                                                @endif
+                                                <p class="mt-0.5 text-slate-600">
+                                                    Pekerjaan: {{ $rOrangTua->pekerjaan_ayah ?: '-' }}{{ $rOrangTua->jabatan_ayah ? ' ('.$rOrangTua->jabatan_ayah.')' : '' }}
+                                                </p>
+                                            </div>
+                                            <div class="rounded-lg border border-slate-200/80 bg-white p-3">
+                                                <p class="text-[11px] font-bold uppercase text-slate-500">Ibu</p>
+                                                <p class="mt-1 font-semibold text-slate-900">{{ $rOrangTua->nama_ibu ?: '-' }}</p>
+                                                <p class="mt-0.5 text-slate-600">Status: {{ $rOrangTua->status_ibu ? ucfirst($rOrangTua->status_ibu) : '-' }}</p>
+                                                @if($rOrangTua->nik_ibu)
+                                                    <p class="mt-0.5 font-mono text-slate-600">NIK: {{ $rOrangTua->nik_ibu }}</p>
+                                                @endif
+                                                <p class="mt-0.5 text-slate-600">
+                                                    Pekerjaan: {{ $rOrangTua->pekerjaan_ibu ?: '-' }}{{ $rOrangTua->jabatan_ibu ? ' ('.$rOrangTua->jabatan_ibu.')' : '' }}
+                                                </p>
+                                            </div>
+                                            @if($rOrangTua->memiliki_wali && $rOrangTua->nama_wali)
+                                                <div class="rounded-lg border border-slate-200/80 bg-white p-3 sm:col-span-2">
+                                                    <p class="text-[11px] font-bold uppercase text-slate-500">Wali</p>
+                                                    <p class="mt-1 font-semibold text-slate-900">{{ $rOrangTua->nama_wali }}</p>
+                                                    @if($rOrangTua->nik_wali)
+                                                        <p class="mt-0.5 font-mono text-slate-600">NIK: {{ $rOrangTua->nik_wali }}</p>
+                                                    @endif
+                                                    <p class="mt-0.5 text-slate-600">
+                                                        Pekerjaan: {{ $rOrangTua->pekerjaan_wali ?: '-' }}{{ $rOrangTua->jabatan_wali ? ' ('.$rOrangTua->jabatan_wali.')' : '' }}
+                                                    </p>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    </div>
+                                @endif
+
+                                {{-- 4. DATA PRESTASI / ORGANISASI (JIKA ADA) --}}
+                                @if($rPrestasis->isNotEmpty())
+                                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                                        <h4 class="text-xs font-bold uppercase tracking-wider text-brand-700">Prestasi & Organisasi ({{ $rPrestasis->count() }})</h4>
+                                        <div class="mt-3 space-y-2">
+                                            @foreach($rPrestasis as $prestasi)
+                                                <div class="flex flex-col gap-2 rounded-lg border border-slate-200/80 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+                                                    <div class="min-w-0">
+                                                        <p class="font-semibold text-slate-900">{{ $prestasi->nama_prestasi ?: '-' }}</p>
+                                                        <p class="mt-0.5 text-slate-600">
+                                                            {{ collect([
+                                                                $prestasi->tingkat ? (\App\Models\Prestasi::TINGKAT_OPTIONS[$prestasi->tingkat] ?? ucfirst($prestasi->tingkat)) : null,
+                                                                $prestasi->peringkat ? $prestasi->peringkat_label : null,
+                                                                $prestasi->jabatan_ormawa,
+                                                                $prestasi->penyelenggara,
+                                                                $prestasi->tahun,
+                                                            ])->filter()->implode(' • ') ?: '-' }}
+                                                        </p>
+                                                    </div>
+                                                    @if(filled($prestasi->dokumen_prestasi))
+                                                        <div class="flex items-center gap-2 shrink-0">
+                                                            <a href="{{ route('mahasiswa.prestasi.download', [$prestasi, 'preview' => 1]) }}" target="_blank" rel="noopener" class="btn-secondary !py-1.5 !px-3 text-xs bg-white hover:bg-slate-50">
+                                                                <x-icon name="eye" class="h-3.5 w-3.5 mr-1 inline" />
+                                                                Lihat
+                                                            </a>
+                                                            <a href="{{ route('mahasiswa.prestasi.download', $prestasi) }}" class="btn-primary !py-1.5 !px-3 text-xs bg-brand-700 hover:bg-brand-800">
+                                                                <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
+                                                                Unduh
+                                                            </a>
+                                                        </div>
+                                                    @endif
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endif
+                            </div>
+
+                            <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                                <div class="flex items-center gap-2">
+                                    @if($hasSubmittedDetail)
+                                        <a href="{{ route('mahasiswa.bukti-pendaftaran.pdf', ['pendaftaran_id' => $riwayat->id]) }}" download="bukti-pendaftaran-{{ $riwayat->nomor_pendaftaran }}.pdf" class="btn-primary !py-2 !px-3.5 text-xs">
+                                            <x-icon name="download" class="h-3.5 w-3.5 mr-1 inline" />
+                                            Cetak Bukti Pendaftaran
+                                        </a>
+                                    @endif
+                                </div>
+                                <button type="button" @click="activeDetailPendaftaranId = null" class="btn-secondary !py-2 !px-4 text-xs">
                                     Tutup
                                 </button>
                             </div>

@@ -166,18 +166,32 @@ class PrestasiController extends Controller
 
     public function download(Request $request, Prestasi $prestasi): StreamedResponse
     {
-        $pendaftaran = $this->flow->currentFor($request->user());
-        abort_unless($pendaftaran, 404);
-        $this->assertOwned($prestasi, $pendaftaran->id);
+        $prestasi->loadMissing('pendaftaran');
+        abort_unless(
+            $prestasi->pendaftaran && (int) $prestasi->pendaftaran->user_id === (int) $request->user()->id,
+            403,
+            'Anda tidak memiliki akses ke dokumen prestasi ini.',
+        );
         abort_unless($prestasi->dokumen_prestasi, 404);
 
         $disk = Storage::disk(config('kartu_hebat.document_disk'));
         abort_unless($disk->exists($prestasi->dokumen_prestasi), 404);
 
+        $headers = $this->privateHeaders($disk, $prestasi->dokumen_prestasi);
+
+        if ($request->boolean('preview')) {
+            return $disk->response(
+                $prestasi->dokumen_prestasi,
+                basename($prestasi->dokumen_prestasi),
+                $headers,
+                'inline',
+            );
+        }
+
         return $disk->download(
             $prestasi->dokumen_prestasi,
             basename($prestasi->dokumen_prestasi),
-            $this->privateHeaders($disk, $prestasi->dokumen_prestasi),
+            $headers,
         );
     }
 
