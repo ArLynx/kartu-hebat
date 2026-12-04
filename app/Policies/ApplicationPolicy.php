@@ -57,6 +57,10 @@ class ApplicationPolicy
             return false;
         }
 
+        if ($user->role === UserRole::OPERATOR_KABUPATEN) {
+            return AgencyVerificationService::canReassessSanggahan($application, $user);
+        }
+
         $isCurrentPeriod = $application->periode === config('kartu_hebat.current_period');
 
         if (! $isCurrentPeriod && ! $application->isReopenedForVerification()) {

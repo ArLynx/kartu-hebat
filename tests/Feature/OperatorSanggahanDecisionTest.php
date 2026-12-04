@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\ApplicationStatus;
 use App\Enums\ApplicationType;
 use App\Enums\DocumentVerificationResult;
+use App\Enums\SanggahanHasilPenilaian;
 use App\Enums\SanggahanStatus;
 use App\Enums\UserRole;
 use App\Enums\VerificationDecision;
@@ -621,6 +622,395 @@ class OperatorSanggahanDecisionTest extends TestCase
             ->assertSee('Tolak Sanggahan')
             ->assertSee('Catatan Keputusan')
             ->assertSee(route('operator.sanggahan.decide', $sanggahan));
+    }
+
+    public function test_kabupaten_operator_can_reassess_granted_sanggahan_and_reach_selection(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $student = $this->student();
+        $application = $this->tmsApplication($student, $periode);
+        $sanggahan = $this->sanggahanFor($application);
+        $document = $application->documents->firstOrFail();
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $sanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dokumen akan dinilai ulang.',
+        ])->assertSessionHas('success');
+
+        $this->assertSame(ApplicationStatus::VERIFIKASI_DINAS, $application->fresh()->status);
+        $application->refresh();
+
+        $this->actingAs($operator)
+            ->get(route('operator.applications.show', $application))
+            ->assertOk()
+            ->assertSee('Pengajuan dibuka kembali lewat sanggahan')
+            ->assertSee('Keputusan Penilaian Ulang Sanggahan')
+            ->assertSee($document->type->name);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.show', $sanggahan))
+            ->assertOk()
+            ->assertSee('Nilai Ulang Semua Dokumen');
+
+        $this->assessAllDocuments($application, $operator, DocumentVerificationResult::MEMENUHI);
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::MS->value,
+                'notes' => 'Seluruh dokumen sesuai setelah penilaian ulang.',
+            ])
+            ->assertRedirect(route('operator.sanggahan.show', $sanggahan))
+            ->assertSessionHas('success', 'Penilaian ulang sanggahan berhasil disimpan.');
+
+        $application->refresh();
+
+        $this->assertSame(ApplicationStatus::SELEKSI_KABUPATEN, $application->status);
+        $this->assertDatabaseHas('agency_verifications', [
+            'application_id' => $application->id,
+            'agency' => 'dukcapil',
+            'decision' => VerificationDecision::MS->value,
+            'verifier_id' => $operator->id,
+        ]);
+        $this->assertDatabaseHas('document_verifications', [
+            'application_id' => $application->id,
+            'document_id' => $document->id,
+            'stage' => AgencyVerificationService::STAGE_KABUPATEN,
+            'round' => 1,
+            'result' => DocumentVerificationResult::MEMENUHI->value,
+        ]);
+        $this->assertSame('sesuai', $student->profile->fresh()->status_kependudukan);
+        $this->assertDatabaseHas('verification_logs', [
+            'application_id' => $application->id,
+            'action' => 'sanggahan_reassessment_MS',
+            'from_status' => ApplicationStatus::VERIFIKASI_DINAS->value,
+            'to_status' => ApplicationStatus::SELEKSI_KABUPATEN->value,
+        ]);
+    }
+
+    public function test_kabupaten_reassessment_tms_is_final_and_records_the_rejecting_agency(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $student = $this->student();
+        $application = $this->tmsApplication($student, $periode);
+        $sanggahan = $this->sanggahanFor($application);
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $sanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dokumen akan dinilai ulang.',
+        ])->assertSessionHas('success');
+
+        $application->refresh();
+
+        $this->assessAllDocuments(
+            $application,
+            $operator,
+            DocumentVerificationResult::TIDAK_MEMENUHI,
+            'KTP masih tidak terbaca setelah penilaian ulang.',
+        );
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::TMS->value,
+                'notes' => 'KTP masih tidak terbaca setelah penilaian ulang.',
+            ])
+            ->assertRedirect(route('operator.sanggahan.show', $sanggahan))
+            ->assertSessionHas('success');
+
+        $application->refresh();
+
+        $this->assertSame(ApplicationStatus::TMS, $application->status);
+        $this->assertSame('KTP masih tidak terbaca setelah penilaian ulang.', $application->catatan);
+        $this->assertDatabaseHas('agency_verifications', [
+            'application_id' => $application->id,
+            'agency' => 'dukcapil',
+            'decision' => VerificationDecision::TMS->value,
+            'verifier_id' => $operator->id,
+        ]);
+        $this->assertSame('tidak_sesuai', $student->profile->fresh()->status_kependudukan);
+        $this->assertDatabaseHas('verification_logs', [
+            'application_id' => $application->id,
+            'action' => 'sanggahan_reassessment_TMS',
+            'from_status' => ApplicationStatus::VERIFIKASI_DINAS->value,
+            'to_status' => ApplicationStatus::TMS->value,
+        ]);
+    }
+
+    public function test_kabupaten_can_reject_sanggahan_even_when_all_documents_meet(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $student = $this->student();
+        $application = $this->tmsApplication($student, $periode);
+        $sanggahan = $this->sanggahanFor($application);
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $sanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dokumen akan dinilai ulang.',
+        ])->assertSessionHas('success');
+
+        $application->refresh();
+
+        $this->assessAllDocuments($application, $operator, DocumentVerificationResult::MEMENUHI);
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::TMS->value,
+                'notes' => 'Prestasi tidak memenuhi ketentuan meskipun dokumen administrasi lengkap.',
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame(ApplicationStatus::TMS, $application->fresh()->status);
+    }
+
+    public function test_first_final_decision_wins_between_kabupaten_and_agency(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $dukcapil = $this->agencyOperator(UserRole::OPERATOR_DUKCAPIL);
+        $periode = $this->periode();
+
+        $kabupatenApplication = $this->tmsApplication($this->student('Sanggahan Kabupaten'), $periode);
+        $kabupatenSanggahan = $this->sanggahanFor($kabupatenApplication);
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $kabupatenSanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dinilai ulang oleh kabupaten.',
+        ])->assertSessionHas('success');
+
+        $kabupatenApplication->refresh();
+
+        $this->assessAllDocuments($kabupatenApplication, $operator, DocumentVerificationResult::MEMENUHI);
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $kabupatenApplication), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame(ApplicationStatus::SELEKSI_KABUPATEN, $kabupatenApplication->fresh()->status);
+
+        $this->actingAs($dukcapil)
+            ->post(route('operator.applications.verify', $kabupatenApplication), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertForbidden();
+
+        $agencyApplication = $this->tmsApplication($this->student('Sanggahan Dinas'), $periode);
+        $agencySanggahan = $this->sanggahanFor($agencyApplication);
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $agencySanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dinilai ulang oleh dinas.',
+        ])->assertSessionHas('success');
+
+        $agencyApplication->refresh();
+
+        $this->actingAs($dukcapil)
+            ->post(route('operator.applications.verify', $agencyApplication), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame(ApplicationStatus::SELEKSI_KABUPATEN, $agencyApplication->fresh()->status);
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $agencyApplication), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_kabupaten_cannot_reassess_before_sanggahan_is_granted_or_from_another_region(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $outsideOperator = $this->kabupatenOperator($this->otherKabupaten());
+        $periode = $this->periode();
+        $application = $this->tmsApplication($this->student(), $periode);
+        $sanggahan = $this->sanggahanFor($application);
+
+        $this->actingAs($operator)
+            ->get(route('operator.applications.show', $application))
+            ->assertOk()
+            ->assertDontSee('Keputusan Penilaian Ulang Sanggahan')
+            ->assertSee('Mode Tinjau');
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $sanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Dokumen akan dinilai ulang.',
+        ])->assertSessionHas('success');
+
+        $this->actingAs($outsideOperator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(ApplicationStatus::VERIFIKASI_DINAS, $application->fresh()->status);
+    }
+
+    public function test_kabupaten_reassessment_requires_desil_for_unable_track(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $student = $this->student();
+        $application = $this->tmsApplication($student, $periode, ApplicationType::TIDAK_MAMPU, [
+            'dukcapil' => VerificationDecision::MS,
+            'sosial' => VerificationDecision::TMS,
+            'pendidikan' => VerificationDecision::MS,
+            'bkpsdm' => VerificationDecision::MS,
+        ]);
+        $sanggahan = $this->sanggahanFor($application);
+
+        $this->actingAs($operator)->post(route('operator.sanggahan.decide', $sanggahan), [
+            'decision' => SanggahanStatus::DIKABULKAN->value,
+            'catatan_keputusan' => 'Desil dan dokumen akan dinilai ulang.',
+        ])->assertSessionHas('success');
+
+        $application->refresh();
+
+        $this->assessAllDocuments($application, $operator, DocumentVerificationResult::MEMENUHI);
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::MS->value,
+            ])
+            ->assertSessionHasErrors('desil');
+
+        $this->actingAs($operator)
+            ->post(route('operator.applications.verify', $application), [
+                'decision' => VerificationDecision::MS->value,
+                'desil' => 3,
+            ])
+            ->assertSessionHas('success');
+
+        $this->assertSame(ApplicationStatus::SELEKSI_KABUPATEN, $application->fresh()->status);
+        $this->assertSame(3, (int) $student->profile->fresh()->desil_sosial);
+        $this->assertDatabaseHas('agency_verifications', [
+            'application_id' => $application->id,
+            'agency' => 'sosial',
+            'decision' => VerificationDecision::MS->value,
+            'verifier_id' => $operator->id,
+        ]);
+
+        $sosial = AgencyVerification::query()
+            ->where('application_id', $application->id)
+            ->where('agency', 'sosial')
+            ->firstOrFail();
+
+        $this->assertSame(3, (int) $sosial->metadata['desil']);
+        $this->assertSame('sanggahan_reassessment', $sosial->metadata['source']);
+    }
+
+    public function test_sanggahan_index_shows_reassessment_result_markers(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+
+        $pending = $this->tmsApplication($this->student('Sanggahan Pending'), $periode);
+        $this->sanggahanFor($pending);
+
+        $waiting = $this->tmsApplication($this->student('Sanggahan Menunggu'), $periode);
+        $this->sanggahanFor($waiting, SanggahanStatus::DIKABULKAN);
+        $waiting->update(['status' => ApplicationStatus::VERIFIKASI_DINAS]);
+
+        $ms = $this->tmsApplication($this->student('Sanggahan MS'), $periode);
+        $this->sanggahanFor($ms, SanggahanStatus::DIKABULKAN);
+        $ms->update(['status' => ApplicationStatus::SELEKSI_KABUPATEN]);
+
+        $tms = $this->tmsApplication($this->student('Sanggahan TMS'), $periode);
+        $this->sanggahanFor($tms, SanggahanStatus::DIKABULKAN);
+
+        $rejected = $this->tmsApplication($this->student('Sanggahan Ditolak'), $periode);
+        $this->sanggahanFor($rejected, SanggahanStatus::DITOLAK);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index'))
+            ->assertOk()
+            ->assertSee('Hasil Penilaian Ulang')
+            ->assertSee('data-hasil="belum_diputuskan"', false)
+            ->assertSee('data-hasil="menunggu_penilaian_ulang"', false)
+            ->assertSee('data-hasil="ms"', false)
+            ->assertSee('data-hasil="tms"', false)
+            ->assertSee('Menunggu keputusan sanggahan')
+            ->assertSee('Belum ada keputusan MS/TMS')
+            ->assertSee('Lanjut Seleksi Kabupaten')
+            ->assertSee('Penilaian ulang TMS')
+            ->assertSee('Sanggahan ditolak');
+    }
+
+    public function test_sanggahan_index_filters_by_reassessment_result(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+
+        $pending = $this->tmsApplication($this->student('Filter Pending'), $periode);
+        $this->sanggahanFor($pending);
+
+        $waiting = $this->tmsApplication($this->student('Filter Menunggu'), $periode);
+        $this->sanggahanFor($waiting, SanggahanStatus::DIKABULKAN);
+        $waiting->update(['status' => ApplicationStatus::VERIFIKASI_DINAS]);
+
+        $ms = $this->tmsApplication($this->student('Filter MS'), $periode);
+        $this->sanggahanFor($ms, SanggahanStatus::DIKABULKAN);
+        $ms->update(['status' => ApplicationStatus::SELEKSI_KABUPATEN]);
+
+        $tms = $this->tmsApplication($this->student('Filter TMS'), $periode);
+        $this->sanggahanFor($tms, SanggahanStatus::DIKABULKAN);
+
+        $rejected = $this->tmsApplication($this->student('Filter Ditolak'), $periode);
+        $this->sanggahanFor($rejected, SanggahanStatus::DITOLAK);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index', ['hasil' => SanggahanHasilPenilaian::MS->value]))
+            ->assertOk()
+            ->assertSee($ms->nomor_pengajuan)
+            ->assertDontSee($pending->nomor_pengajuan)
+            ->assertDontSee($waiting->nomor_pengajuan)
+            ->assertDontSee($tms->nomor_pengajuan)
+            ->assertDontSee($rejected->nomor_pengajuan);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index', ['hasil' => SanggahanHasilPenilaian::TMS->value]))
+            ->assertOk()
+            ->assertSee($tms->nomor_pengajuan)
+            ->assertSee($rejected->nomor_pengajuan)
+            ->assertDontSee($ms->nomor_pengajuan)
+            ->assertDontSee($waiting->nomor_pengajuan)
+            ->assertDontSee($pending->nomor_pengajuan);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index', ['hasil' => SanggahanHasilPenilaian::MENUNGGU_PENILAIAN_ULANG->value]))
+            ->assertOk()
+            ->assertSee($waiting->nomor_pengajuan)
+            ->assertDontSee($pending->nomor_pengajuan)
+            ->assertDontSee($ms->nomor_pengajuan)
+            ->assertDontSee($tms->nomor_pengajuan)
+            ->assertDontSee($rejected->nomor_pengajuan);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index', ['hasil' => SanggahanHasilPenilaian::BELUM_DIPUTUSKAN->value]))
+            ->assertOk()
+            ->assertSee($pending->nomor_pengajuan)
+            ->assertDontSee($waiting->nomor_pengajuan)
+            ->assertDontSee($ms->nomor_pengajuan)
+            ->assertDontSee($tms->nomor_pengajuan)
+            ->assertDontSee($rejected->nomor_pengajuan);
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.index', [
+                'status' => SanggahanStatus::DITOLAK->value,
+                'hasil' => SanggahanHasilPenilaian::TMS->value,
+            ]))
+            ->assertOk()
+            ->assertSee($rejected->nomor_pengajuan)
+            ->assertDontSee($tms->nomor_pengajuan);
     }
 
     private function assessAllDocuments(

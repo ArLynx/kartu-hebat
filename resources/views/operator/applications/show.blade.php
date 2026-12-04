@@ -6,12 +6,18 @@
 @section('content')
 @php
     $isAgencyOperator = auth()->user()->role->isAgency();
-    $backRoute = $isAgencyOperator && $application->hasGrantedSanggahan()
-        ? route('operator.sanggahan-queue.index')
-        : route('operator.applications.index');
-    $backLabel = $isAgencyOperator && $application->hasGrantedSanggahan()
-        ? 'Kembali ke antrean sanggahan'
-        : 'Kembali ke antrean';
+    $isKabupatenReassessment = $isKabupatenReassessment ?? false;
+    $isReassessmentOperator = $isAgencyOperator || $isKabupatenReassessment;
+    $backRoute = $isKabupatenReassessment
+        ? route('operator.sanggahan.show', $application->sanggahan)
+        : ($isAgencyOperator && $application->hasGrantedSanggahan()
+            ? route('operator.sanggahan-queue.index')
+            : route('operator.applications.index'));
+    $backLabel = $isKabupatenReassessment
+        ? 'Kembali ke detail sanggahan'
+        : ($isAgencyOperator && $application->hasGrantedSanggahan()
+            ? 'Kembali ke antrean sanggahan'
+            : 'Kembali ke antrean');
 @endphp
 <div class="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
     <div>
@@ -32,21 +38,36 @@
     <x-status-badge :status="$application->status" />
 </div>
 
-@if ($isAgencyOperator && $application->hasGrantedSanggahan())
+@if ($isReassessmentOperator && $application->hasGrantedSanggahan())
     <x-sanggahan.reopened-context
         :application="$application"
-        :agency="auth()->user()->role->agencyCode()"
+        :agency="$isAgencyOperator ? auth()->user()->role->agencyCode() : null"
         class="mt-6"
     />
 @endif
 
 @php
+    $autoMemenuhiDocumentIds = $verificationDocuments
+        ->filter(fn ($document) => in_array(
+            $document->type?->code,
+            \App\Services\AgencyVerificationService::AUTO_MEMENUHI_DOCUMENT_CODES,
+            true,
+        ))
+        ->pluck('id')
+        ->all();
+
     $documentStageVerifications = $verificationDocuments->mapWithKeys(
         fn ($document) => [$document->id => $document->verifications->where('stage', $docVerificationStage)->first()]
     );
 
-    $documentAssessmentStates = $documentStageVerifications
-        ->map(fn ($verification) => $verification?->result?->value)
+    $documentAssessmentStates = $verificationDocuments
+        ->mapWithKeys(function ($document) use ($documentStageVerifications, $autoMemenuhiDocumentIds): array {
+            if (in_array($document->id, $autoMemenuhiDocumentIds, true)) {
+                return [$document->id => \App\Enums\DocumentVerificationResult::MEMENUHI->value];
+            }
+
+            return [$document->id => $documentStageVerifications->get($document->id)?->result?->value];
+        })
         ->all();
 
     $documentAssessmentNotes = $documentStageVerifications
@@ -60,15 +81,6 @@
         ->all();
 
     $documentNames = $verificationDocuments->pluck('type.name', 'id')->all();
-
-    $autoMemenuhiDocumentIds = $verificationDocuments
-        ->filter(fn ($document) => in_array(
-            $document->type?->code,
-            \App\Services\AgencyVerificationService::AUTO_MEMENUHI_DOCUMENT_CODES,
-            true,
-        ))
-        ->pluck('id')
-        ->all();
 
     $documentVerifyUrls = $verificationDocuments
         ->mapWithKeys(fn ($document) => [
@@ -114,6 +126,7 @@
             verifyUrls: {{ Js::from($documentVerifyUrls, JSON_FORCE_OBJECT) }},
             destroyUrls: {{ Js::from($documentDestroyUrls, JSON_FORCE_OBJECT) }},
             canAssessDocuments: {{ Js::from($canAssessDocuments) }},
+            allowTmsWithAllDocumentsMeet: {{ Js::from($isKabupatenReassessment) }},
             saving: {},
             errorMessage: '',
             get unverifiedDocuments() {
@@ -140,7 +153,7 @@
                 return ! this.hasUnverifiedDocuments && ! this.hasRejectedDocuments;
             },
             get canChooseTms() {
-                return ! this.hasUnverifiedDocuments && ! this.allDocumentsMeet;
+                return ! this.hasUnverifiedDocuments && (! this.allDocumentsMeet || this.allowTmsWithAllDocumentsMeet);
             },
             clearUnavailableDecision() {
                 document.querySelectorAll('input[name=decision]').forEach((input) => {
@@ -267,7 +280,7 @@
                     return false;
                 }
 
-                if (this.allDocumentsMeet && decision.value === 'TMS') {
+                if (this.allDocumentsMeet && decision.value === 'TMS' && ! this.allowTmsWithAllDocumentsMeet) {
                     alert('Keputusan TMS tidak dapat dipilih karena seluruh dokumen sudah dinilai Memenuhi Syarat (MS). Batalkan penilaian dokumen terlebih dahulu jika diperlukan.');
 
                     return false;
@@ -868,18 +881,29 @@
     </div>
 
     <aside class="space-y-6">
-        @if(auth()->user()->role === \App\Enums\UserRole::OPERATOR_PARSEPOR && $application->application_type === \App\Enums\ApplicationType::NON_AKADEMIK)
+        @if((auth()->user()->role === \App\Enums\UserRole::OPERATOR_PARSEPOR || $isKabupatenReassessment) && $application->application_type === \App\Enums\ApplicationType::NON_AKADEMIK)
             <section class="card p-6">
                 <h2 class="text-xl font-bold">Dokumen Prestasi</h2>
-                <p class="mt-2 text-sm leading-6 text-slate-500">Sertifikat lomba atau SK organisasi menjadi dasar keputusan Parsepor. Periksa setiap berkas bukti sebelum menyimpan keputusan.</p>
+                <p class="mt-2 text-sm leading-6 text-slate-500">Sertifikat lomba atau SK organisasi menjadi dasar keputusan {{ auth()->user()->role === \App\Enums\UserRole::OPERATOR_PARSEPOR ? 'Parsepor' : 'penilaian ulang sanggahan' }}. Periksa setiap berkas bukti sebelum menyimpan keputusan.</p>
                 <x-operator.prestasi-list :application="$application" :prestasi-document-mimes="$prestasiDocumentMimes" class="mt-4" />
             </section>
         @endif
 
         @if($canVerify)
             <section class="card sticky top-24 p-6">
-                <h2 class="text-xl font-bold">Keputusan Verifikasi</h2>
-                <p class="mt-2 text-sm leading-6 text-slate-500">Pilih keputusan setelah seluruh data dan dokumen jalur {{ $application->application_type?->label() ?? 'pengajuan' }} diperiksa.</p>
+                <h2 class="text-xl font-bold">
+                    {{ $isKabupatenReassessment ? 'Keputusan Penilaian Ulang Sanggahan' : 'Keputusan Verifikasi' }}
+                </h2>
+                <p class="mt-2 text-sm leading-6 text-slate-500">
+                    {{ $isKabupatenReassessment
+                        ? 'Pilih keputusan setelah seluruh dokumen sanggahan dinilai ulang.'
+                        : 'Pilih keputusan setelah seluruh data dan dokumen jalur '.($application->application_type?->label() ?? 'pengajuan').' diperiksa.' }}
+                </p>
+                @if($isKabupatenReassessment)
+                    <p class="mt-1 text-xs leading-5 text-amber-700">
+                        Keputusan yang tersimpan lebih dulu menjadi final. Setelah tersimpan, pengajuan tidak dapat dinilai ulang oleh pihak lain.
+                    </p>
+                @endif
 
                 <form
                     method="POST"
@@ -932,10 +956,10 @@
                         </div>
                     </div>
 
-                    @if(auth()->user()->hasRole('operator_sosial') && $application->application_type === \App\Enums\ApplicationType::TIDAK_MAMPU)
+                    @if((auth()->user()->hasRole('operator_sosial') || $isKabupatenReassessment) && $application->application_type === \App\Enums\ApplicationType::TIDAK_MAMPU)
                         <div>
                             <label class="form-label">Desil Verifikasi</label>
-                            <input type="number" name="desil" min="1" max="10" value="{{ old('desil') }}" class="form-input" placeholder="1–10">
+                            <input type="number" name="desil" min="1" max="10" value="{{ old('desil', $isKabupatenReassessment ? $existingDesil : null) }}" class="form-input" placeholder="1–10">
                             <p class="mt-1 text-xs leading-5 text-slate-500">Wajib pada keputusan MS. Desil ini menjadi dasar skor jalur Tidak Mampu.</p>
                         </div>
                     @endif

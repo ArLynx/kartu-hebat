@@ -30,7 +30,7 @@ enum SanggahanStatus: string
     {
         return match ($this) {
             self::DIAJUKAN => 'Menunggu keputusan operator.',
-            self::DIKABULKAN => 'Sanggahan diterima, dinas menilai ulang.',
+            self::DIKABULKAN => 'Sanggahan diterima, pengajuan dinilai ulang oleh dinas atau operator kabupaten.',
             self::DITOLAK => 'Keputusan TMS dipertahankan.',
         };
     }

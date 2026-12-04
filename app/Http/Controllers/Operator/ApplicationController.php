@@ -129,16 +129,22 @@ class ApplicationController extends Controller
 
         $verifications = $application->documentVerifications;
         $verificationDocuments = AgencyVerificationService::documentsVisibleTo($application, $user);
-        $canAssessDocuments = $user->role->isAgency()
-            && $user->role->assessableDocumentCodes() !== [];
+        $isKabupatenReassessment = AgencyVerificationService::canReassessSanggahan($application, $user);
+        $canAssessDocuments = ($user->role->isAgency() && $user->role->assessableDocumentCodes() !== [])
+            || $isKabupatenReassessment;
         $stage = null;
         $canEditChecklist = false;
 
-        if ($user->role->isAgency()) {
+        if ($user->role->isAgency() || $isKabupatenReassessment) {
             $stage = AgencyVerificationService::stageFor($user);
             $canEditChecklist = $canAssessDocuments
                 && AgencyVerificationService::canVerifyStage($application, $stage);
         }
+
+        $sosialVerification = $application->agencyVerifications
+            ->firstWhere('agency', AgencyVerificationService::STAGE_SOSIAL);
+        $existingDesil = data_get($sosialVerification?->metadata, 'desil')
+            ?? $application->mahasiswa->profile?->desil_sosial;
 
         $siblingApplications = collect();
         if ($user->role === UserRole::OPERATOR_BKPSDM) {
@@ -169,6 +175,8 @@ class ApplicationController extends Controller
             'docVerifications' => $verifications,
             'verificationDocuments' => $verificationDocuments,
             'canAssessDocuments' => $canAssessDocuments,
+            'isKabupatenReassessment' => $isKabupatenReassessment,
+            'existingDesil' => $existingDesil,
             'docVerificationStage' => $stage,
             'canEditChecklist' => $canEditChecklist,
             'docVerificationRound' => $currentRound,

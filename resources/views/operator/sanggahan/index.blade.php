@@ -35,12 +35,12 @@
             {{ $summary[\App\Enums\SanggahanStatus::DIAJUKAN->value] }} diajukan &middot;
             {{ $summary[\App\Enums\SanggahanStatus::DIKABULKAN->value] }} dikabulkan &middot;
             {{ $summary[\App\Enums\SanggahanStatus::DITOLAK->value] }} ditolak.
-            Filter status tidak mempersempit ringkasan ini.
+            Filter status dan hasil penilaian ulang tidak mempersempit ringkasan ini.
         </p>
     </div>
 
     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <form method="GET" action="{{ route('operator.sanggahan.index') }}" class="grid gap-4 md:grid-cols-4">
+        <form method="GET" action="{{ route('operator.sanggahan.index') }}" class="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
             <div>
                 <label for="periode_id" class="form-label text-xs">Periode</label>
                 <select id="periode_id" name="periode_id" class="form-input text-sm" onchange="this.form.submit()">
@@ -65,14 +65,26 @@
                 </select>
             </div>
 
-            <div class="md:col-span-2">
+            <div>
+                <label for="hasil" class="form-label text-xs">Hasil Penilaian Ulang</label>
+                <select id="hasil" name="hasil" class="form-input text-sm" onchange="this.form.submit()">
+                    <option value="">Semua Hasil</option>
+                    @foreach ($hasilOptions as $hasil)
+                        <option value="{{ $hasil->value }}" @selected(request('hasil') === $hasil->value)>
+                            {{ $hasil->label() }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div class="md:col-span-3 xl:col-span-2">
                 <label for="q" class="form-label text-xs">Cari Nomor Pengajuan / Nama</label>
                 <div class="flex gap-2">
                     <input id="q" name="q" type="text" class="form-input text-sm" placeholder="Nomor pengajuan atau nama mahasiswa" value="{{ request('q') }}">
                     <button type="submit" class="btn-primary shrink-0 px-3">
                         <x-icon name="search" class="h-4 w-4" />
                     </button>
-                    @if (request()->hasAny(['periode_id', 'status', 'q']))
+                    @if (request()->hasAny(['periode_id', 'status', 'hasil', 'q']))
                         <a href="{{ route('operator.sanggahan.index') }}" class="btn-secondary shrink-0 px-3" title="Reset filter">
                             ✕
                         </a>
@@ -92,13 +104,17 @@
                         <th>Periode</th>
                         <th>Tanggal Diajukan</th>
                         <th>Status</th>
+                        <th>Hasil Penilaian Ulang</th>
                         <th>Diputuskan</th>
                         <th></th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($sanggahans as $sanggahan)
-                        @php($application = $sanggahan->application)
+                        @php
+                            $application = $sanggahan->application;
+                            $hasilPenilaian = $sanggahan->hasilPenilaian();
+                        @endphp
                         <tr>
                             <td>
                                 <p class="font-semibold text-slate-900">{{ $application?->mahasiswa?->name ?? '-' }}</p>
@@ -113,6 +129,26 @@
                             <td>{{ $sanggahan->periode?->nama ?? '-' }}</td>
                             <td class="whitespace-nowrap">{{ $sanggahan->created_at?->format('d M Y H:i') }}</td>
                             <td><x-status-badge :status="$sanggahan->status" /></td>
+                            <td data-hasil="{{ $hasilPenilaian->value }}">
+                                <x-status-badge :status="$hasilPenilaian" />
+                                @if ($hasilPenilaian === \App\Enums\SanggahanHasilPenilaian::MS && $application)
+                                    <p class="mt-1 text-xs text-slate-500">
+                                        {{ $application->status === \App\Enums\ApplicationStatus::SELEKSI_KABUPATEN
+                                            ? 'Lanjut Seleksi Kabupaten'
+                                            : $application->status->label() }}
+                                    </p>
+                                @elseif ($hasilPenilaian === \App\Enums\SanggahanHasilPenilaian::TMS)
+                                    <p class="mt-1 text-xs text-slate-500">
+                                        {{ $sanggahan->status === \App\Enums\SanggahanStatus::DITOLAK
+                                            ? 'Sanggahan ditolak'
+                                            : 'Penilaian ulang TMS' }}
+                                    </p>
+                                @elseif ($hasilPenilaian === \App\Enums\SanggahanHasilPenilaian::MENUNGGU_PENILAIAN_ULANG)
+                                    <p class="mt-1 text-xs text-slate-500">Belum ada keputusan MS/TMS</p>
+                                @else
+                                    <p class="mt-1 text-xs text-slate-500">Menunggu keputusan sanggahan</p>
+                                @endif
+                            </td>
                             <td>
                                 @if ($sanggahan->status->isDecided())
                                     <p class="text-sm font-semibold text-slate-800">{{ $sanggahan->decidedBy?->name ?? '-' }}</p>
@@ -130,7 +166,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-14 text-center text-slate-500">Belum ada sanggahan yang sesuai filter.</td>
+                            <td colspan="8" class="py-14 text-center text-slate-500">Belum ada sanggahan yang sesuai filter.</td>
                         </tr>
                     @endforelse
                 </tbody>

@@ -4,7 +4,10 @@ namespace App\Http\Requests;
 
 use App\Enums\ApplicationType;
 use App\Enums\DocumentVerificationResult;
+use App\Enums\UserRole;
 use App\Enums\VerificationDecision;
+use App\Models\Application;
+use App\Models\User;
 use App\Services\AgencyVerificationService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -18,17 +21,21 @@ class VerificationRequest extends FormRequest
 
     public function rules(): array
     {
-        $isDesilAgency = $this->user()?->hasRole('operator_sosial') ?? false;
+        $user = $this->user();
         $application = $this->route('application');
+        $isDesilAgency = $user?->hasRole('operator_sosial') ?? false;
+        $isKabupatenReassessment = $user instanceof User
+            && $application instanceof Application
+            && AgencyVerificationService::canReassessSanggahan($application, $user);
         $isUnableTrack = $application?->application_type === ApplicationType::TIDAK_MAMPU;
-        $requiresDesil = fn (): bool => $isDesilAgency
-            && $isUnableTrack
+        $isDesilInputAllowed = $isUnableTrack && ($isDesilAgency || $isKabupatenReassessment);
+        $requiresDesil = fn (): bool => $isDesilInputAllowed
             && $this->input('decision') === VerificationDecision::MS->value;
 
         return [
             'decision' => ['required', Rule::enum(VerificationDecision::class)],
             'notes' => ['nullable', 'required_unless:decision,MS', 'string', 'max:3000'],
-            'desil' => $isDesilAgency && $isUnableTrack
+            'desil' => $isDesilInputAllowed
                 ? ['nullable', Rule::requiredIf($requiresDesil), 'prohibited_unless:decision,MS', 'integer', 'min:1', 'max:10']
                 : ['prohibited'],
         ];
@@ -55,7 +62,14 @@ class VerificationRequest extends FormRequest
             $application = $this->route('application');
             $user = $this->user();
 
-            if (! $application || ! $user || ! $user->role->isAgency()) {
+            if (! $application instanceof Application || ! $user) {
+                return;
+            }
+
+            $isKabupatenReassessment = $user->role === UserRole::OPERATOR_KABUPATEN
+                && AgencyVerificationService::canReassessSanggahan($application, $user);
+
+            if (! $user->role->isAgency() && ! $isKabupatenReassessment) {
                 return;
             }
 
@@ -86,7 +100,7 @@ class VerificationRequest extends FormRequest
                 return;
             }
 
-            if ($decision !== VerificationDecision::TMS->value) {
+            if ($decision !== VerificationDecision::TMS->value || $isKabupatenReassessment) {
                 return;
             }
 

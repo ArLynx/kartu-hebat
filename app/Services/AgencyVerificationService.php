@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplicationType;
 use App\Enums\DocumentVerificationResult;
 use App\Enums\UserRole;
 use App\Enums\VerificationDecision;
@@ -31,6 +32,8 @@ class AgencyVerificationService
 
     public const STAGE_PARSEPOR = 'parsepor';
 
+    public const STAGE_KABUPATEN = 'kabupaten';
+
     /**
      * Dokumen yang langsung dianggap memenuhi syarat tanpa penilaian dinas.
      *
@@ -51,6 +54,7 @@ class AgencyVerificationService
             UserRole::OPERATOR_BKPSDM => self::STAGE_BKPSDM,
             UserRole::OPERATOR_DINKES => self::STAGE_KESEHATAN,
             UserRole::OPERATOR_PARSEPOR => self::STAGE_PARSEPOR,
+            UserRole::OPERATOR_KABUPATEN => self::STAGE_KABUPATEN,
             default => throw new \LogicException('Role tidak memiliki tahap penilaian dokumen.'),
         };
     }
@@ -64,6 +68,7 @@ class AgencyVerificationService
             self::STAGE_BKPSDM => 'BKPSDM',
             self::STAGE_KESEHATAN => 'Dinkes',
             self::STAGE_PARSEPOR => 'Parsepor',
+            self::STAGE_KABUPATEN => 'Operator Kabupaten',
             default => $stage,
         };
     }
@@ -103,12 +108,34 @@ class AgencyVerificationService
     }
 
     /**
+     * Apakah operator kabupaten boleh menilai ulang pengajuan yang dibuka
+     * kembali lewat sanggahan yang dikabulkan.
+     */
+    public static function canReassessSanggahan(Application $application, User $user): bool
+    {
+        if ($user->role !== UserRole::OPERATOR_KABUPATEN) {
+            return false;
+        }
+
+        $application->loadMissing('sanggahan');
+
+        return $application->status === ApplicationStatus::VERIFIKASI_DINAS
+            && $application->hasGrantedSanggahan()
+            && $application->isReopenedForVerification();
+    }
+
+    /**
      * Apakah verifikator masih boleh menilai dokumen pada tahapnya.
      */
     public static function canVerifyStage(Application $application, string $stage): bool
     {
         if ($application->status->value !== ApplicationStatus::VERIFIKASI_DINAS->value) {
             return false;
+        }
+
+        if ($stage === self::STAGE_KABUPATEN) {
+            return $application->hasGrantedSanggahan()
+                && $application->isReopenedForVerification();
         }
 
         return in_array($stage, self::requiredAgencies($application), true);
@@ -143,6 +170,20 @@ class AgencyVerificationService
     public static function documentsAssessableBy(Application $application, User $user): Collection
     {
         $application->loadMissing('documents.type');
+
+        if ($user->role === UserRole::OPERATOR_KABUPATEN) {
+            if (! self::canReassessSanggahan($application, $user)) {
+                return collect();
+            }
+
+            return $application->documents
+                ->reject(fn (Document $document): bool => in_array(
+                    $document->type?->code,
+                    self::AUTO_MEMENUHI_DOCUMENT_CODES,
+                    true,
+                ))
+                ->values();
+        }
 
         $codes = $user->role->assessableDocumentCodes();
 
@@ -299,6 +340,10 @@ class AgencyVerificationService
         ?string $notes = null,
         ?int $desil = null,
     ): Application {
+        if ($operator->role === UserRole::OPERATOR_KABUPATEN) {
+            return $this->submitSanggahanReassessment($application, $operator, $decision, $notes, $desil);
+        }
+
         if (! $application->isVerificationWindowOpen()) {
             throw ValidationException::withMessages([
                 'decision' => 'Pengajuan periode historis tidak dapat diverifikasi ulang.',
@@ -320,6 +365,16 @@ class AgencyVerificationService
         }
 
         return DB::transaction(function () use ($application, $operator, $decision, $notes, $desil): Application {
+            $application = Application::query()
+                ->lockForUpdate()
+                ->findOrFail($application->getKey());
+
+            if ($application->status !== ApplicationStatus::VERIFIKASI_DINAS) {
+                throw ValidationException::withMessages([
+                    'decision' => 'Pengajuan sudah diproses oleh verifikator lain.',
+                ]);
+            }
+
             $from = $application->status;
             $target = $this->storeVerificationAndResolveTarget(
                 $application,
@@ -379,6 +434,295 @@ class AgencyVerificationService
 
             return $application->fresh();
         });
+    }
+
+    /**
+     * Penilaian ulang sanggahan oleh operator kabupaten. Keputusan ini
+     * menggantikan keputusan dinas yang dianulir dan menjadi keputusan final
+     * pertama yang tersimpan.
+     */
+    public function submitSanggahanReassessment(
+        Application $application,
+        User $operator,
+        VerificationDecision $decision,
+        ?string $notes = null,
+        ?int $desil = null,
+    ): Application {
+        if (! self::canReassessSanggahan($application, $operator)) {
+            throw ValidationException::withMessages([
+                'decision' => 'Pengajuan ini tidak sedang menunggu penilaian ulang sanggahan.',
+            ]);
+        }
+
+        if (in_array($decision, [VerificationDecision::MS, VerificationDecision::TMS], true)) {
+            $this->assertAllDocumentsVerified($application, $operator, $decision);
+        }
+
+        if (
+            $decision === VerificationDecision::MS
+            && DocumentVerification::query()
+                ->where('application_id', $application->id)
+                ->where('stage', self::STAGE_KABUPATEN)
+                ->where('round', self::currentRound($application))
+                ->where('result', DocumentVerificationResult::TIDAK_MEMENUHI->value)
+                ->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'decision' => 'Keputusan Memenuhi Syarat (MS) tidak dapat dipilih karena masih ada dokumen yang dinilai Tidak Memenuhi Syarat (TMS).',
+            ]);
+        }
+
+        $notes = $notes !== null ? trim($notes) : null;
+
+        if ($decision === VerificationDecision::TMS && ($notes === null || $notes === '')) {
+            throw ValidationException::withMessages([
+                'notes' => 'Catatan wajib diisi untuk keputusan Tidak Memenuhi Syarat (TMS).',
+            ]);
+        }
+
+        if (
+            $decision === VerificationDecision::MS
+            && $application->application_type === ApplicationType::TIDAK_MAMPU
+            && ($desil === null || $desil < 1 || $desil > 10)
+        ) {
+            throw ValidationException::withMessages([
+                'desil' => 'Desil 1–10 wajib diisi untuk mengabulkan penilaian ulang jalur Tidak Mampu.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($application, $operator, $decision, $notes, $desil): Application {
+            $application = Application::query()
+                ->lockForUpdate()
+                ->findOrFail($application->getKey());
+
+            if (! self::canReassessSanggahan($application, $operator)) {
+                throw ValidationException::withMessages([
+                    'decision' => 'Pengajuan sudah diproses oleh verifikator lain.',
+                ]);
+            }
+
+            $application->loadMissing(['mahasiswa.profile', 'pendaftaran.periode', 'verificationLogs']);
+
+            $from = $application->status;
+            $annulledAgencies = $this->annulledAgencies($application);
+            $currentVerifications = $application->agencyVerifications()->get()->keyBy('agency');
+
+            if ($decision === VerificationDecision::MS) {
+                $this->applyReassessmentMs(
+                    $application,
+                    $operator,
+                    $notes,
+                    $desil,
+                    $currentVerifications,
+                );
+
+                $application->unsetRelation('agencyVerifications');
+                $this->scoring->calculate($application, $operator->id);
+
+                $target = ApplicationStatus::SELEKSI_KABUPATEN;
+
+                $application->update([
+                    'status' => $target,
+                    'catatan' => null,
+                    'locked_at' => now(),
+                ]);
+
+                $this->scoring->recalculateRanking(
+                    $operator->kabupaten_id,
+                    $application->periode,
+                    applicationType: $application->application_type,
+                );
+
+                $this->log(
+                    $application,
+                    $from,
+                    $target,
+                    'sanggahan_reassessment_MS',
+                    $notes,
+                    $operator,
+                    [
+                        'role' => $operator->role->value,
+                        'annulled_agencies' => $annulledAgencies,
+                        'reassessed_agencies' => self::requiredAgencies($application),
+                        'desil' => $desil,
+                    ],
+                );
+
+                $this->notifyStudent(
+                    $application,
+                    'Penilaian ulang sanggahan selesai',
+                    'Sanggahan Anda dikabulkan. Pengajuan '.$application->nomor_pengajuan.' masuk tahap '.$target->label().'.',
+                );
+
+                $this->notifyNextOperators($application, $target);
+
+                return $application->fresh();
+            }
+
+            $agenciesToMark = $annulledAgencies !== []
+                ? $annulledAgencies
+                : self::requiredAgencies($application);
+
+            foreach ($agenciesToMark as $agency) {
+                $this->storeReassessmentVerification(
+                    $application,
+                    $agency,
+                    $operator,
+                    VerificationDecision::TMS,
+                    $notes,
+                    null,
+                    $currentVerifications->get($agency),
+                );
+
+                $this->applyReassessmentProfileMutation(
+                    $application,
+                    $agency,
+                    VerificationDecision::TMS,
+                    null,
+                );
+            }
+
+            $target = ApplicationStatus::TMS;
+
+            $application->update([
+                'status' => $target,
+                'catatan' => $notes,
+                'locked_at' => now(),
+            ]);
+
+            $this->log(
+                $application,
+                $from,
+                $target,
+                'sanggahan_reassessment_TMS',
+                $notes,
+                $operator,
+                [
+                    'role' => $operator->role->value,
+                    'annulled_agencies' => $annulledAgencies,
+                    'reassessed_agencies' => $agenciesToMark,
+                ],
+            );
+
+            $this->notifyStudent(
+                $application,
+                'Penilaian ulang sanggahan selesai',
+                $application->isTmsRevealPending()
+                    ? 'Hasil penilaian ulang sanggahan pengajuan '.$application->nomor_pengajuan.' telah diproses dan akan diumumkan melalui Masa Sanggah.'
+                    : 'Penilaian ulang sanggahan pengajuan '.$application->nomor_pengajuan.' tetap menyatakan Tidak Memenuhi Syarat (TMS).',
+            );
+
+            return $application->fresh();
+        });
+    }
+
+    /**
+     * @param  Collection<string, AgencyVerification>  $currentVerifications
+     */
+    private function applyReassessmentMs(
+        Application $application,
+        User $operator,
+        ?string $notes,
+        ?int $desil,
+        Collection $currentVerifications,
+    ): void {
+        foreach (self::requiredAgencies($application) as $agency) {
+            $existing = $currentVerifications->get($agency);
+
+            if ($existing?->decision === VerificationDecision::MS && $agency !== self::STAGE_SOSIAL) {
+                continue;
+            }
+
+            $this->storeReassessmentVerification(
+                $application,
+                $agency,
+                $operator,
+                VerificationDecision::MS,
+                $notes,
+                $desil,
+                $existing,
+            );
+
+            $this->applyReassessmentProfileMutation($application, $agency, VerificationDecision::MS, $desil);
+        }
+    }
+
+    private function storeReassessmentVerification(
+        Application $application,
+        string $agency,
+        User $operator,
+        VerificationDecision $decision,
+        ?string $notes,
+        ?int $desil,
+        ?AgencyVerification $existing = null,
+    ): AgencyVerification {
+        $metadata = [
+            'source' => 'sanggahan_reassessment',
+            'reassessed_by' => $operator->id,
+            'reassessed_by_role' => $operator->role->value,
+        ];
+
+        if ($agency === self::STAGE_SOSIAL && $desil !== null) {
+            $metadata['desil'] = $desil;
+        }
+
+        if ($existing !== null) {
+            $metadata['original_decision'] = $existing->decision->value;
+            $metadata['original_verifier_id'] = $existing->verifier_id;
+            $metadata['original_notes'] = $existing->notes;
+        }
+
+        return AgencyVerification::query()->updateOrCreate(
+            [
+                'application_id' => $application->id,
+                'agency' => $agency,
+            ],
+            [
+                'verifier_id' => $operator->id,
+                'decision' => $decision,
+                'notes' => $notes,
+                'metadata' => $metadata,
+                'verified_at' => now(),
+            ],
+        );
+    }
+
+    private function applyReassessmentProfileMutation(
+        Application $application,
+        string $agency,
+        VerificationDecision $decision,
+        ?int $desil,
+    ): void {
+        $profile = $application->mahasiswa?->profile;
+
+        if (! $profile) {
+            return;
+        }
+
+        if ($agency === self::STAGE_DUKCAPIL) {
+            $profile->update([
+                'status_kependudukan' => $decision === VerificationDecision::MS ? 'sesuai' : 'tidak_sesuai',
+            ]);
+        }
+
+        if ($agency === self::STAGE_SOSIAL) {
+            $profile->update([
+                'desil_sosial' => $decision === VerificationDecision::MS ? $desil : null,
+            ]);
+        }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function annulledAgencies(Application $application): array
+    {
+        $log = $application->verificationLogs()
+            ->where('action', 'sanggahan_granted')
+            ->latest('id')
+            ->first();
+
+        return array_values(array_unique($log?->metadata['annulled_agencies'] ?? []));
     }
 
     private function storeVerificationAndResolveTarget(

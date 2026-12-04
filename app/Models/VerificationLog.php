@@ -34,6 +34,8 @@ class VerificationLog extends Model
             'sanggahan_submitted' => 'Sanggahan diajukan',
             'sanggahan_granted' => 'Sanggahan dikabulkan',
             'sanggahan_rejected' => 'Sanggahan ditolak',
+            'sanggahan_reassessment_MS' => 'Penilaian ulang sanggahan MS',
+            'sanggahan_reassessment_TMS' => 'Penilaian ulang sanggahan TMS',
             'verification_MS' => 'Keputusan MS',
             'verification_TMS' => 'Keputusan TMS',
             'agency_verification_MS' => 'Penilaian dinas MS',

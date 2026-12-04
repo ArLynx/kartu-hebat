@@ -206,7 +206,7 @@ class SanggahanService
         $this->notifyStudent(
             $application,
             'Sanggahan dikabulkan',
-            'Sanggahan Anda dikabulkan. Pengajuan '.$application->nomor_pengajuan.' dikembalikan ke dinas terkait untuk verifikasi ulang.',
+            'Sanggahan Anda dikabulkan. Pengajuan '.$application->nomor_pengajuan.' dikembalikan untuk penilaian ulang oleh dinas terkait atau operator kabupaten.',
         );
 
         $this->notifyReopenedAgencies($application, $agencies);

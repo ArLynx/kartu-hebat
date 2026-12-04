@@ -24,6 +24,25 @@
         </div>
     </div>
 
+    @if ($canReassessSanggahan)
+        <div class="flex flex-col gap-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex items-start gap-3">
+                <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                    <x-icon name="check" class="h-5 w-5" />
+                </div>
+                <div>
+                    <p class="text-sm font-bold text-emerald-900">Sanggahan sudah dikabulkan</p>
+                    <p class="mt-1 text-xs leading-5 text-emerald-800">
+                        Pengajuan menunggu penilaian ulang. Operator kabupaten dapat menilai seluruh dokumen dan menetapkan keputusan MS/TMS final.
+                    </p>
+                </div>
+            </div>
+            <a href="{{ route('operator.applications.show', $application) }}" class="btn-primary shrink-0">
+                Nilai Ulang Semua Dokumen
+            </a>
+        </div>
+    @endif
+
     <div class="grid gap-6 xl:grid-cols-[1fr_360px]">
         <div class="space-y-6">
             <section class="card p-6">

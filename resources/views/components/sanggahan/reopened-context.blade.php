@@ -27,7 +27,7 @@
                 @if ($sanggahan?->decidedBy)
                     oleh {{ $sanggahan->decidedBy->name }}
                 @endif.
-                Keputusan TMS dinas yang dianulir sudah dihapus, sehingga dinas perlu menilai ulang dokumen dan mengirim keputusan baru.
+                Keputusan TMS dinas yang dianulir sudah dihapus, sehingga dinas terkait atau operator kabupaten dapat menilai ulang dokumen dan mengirim keputusan baru.
             </p>
 
             @if ($sanggahan?->uraian)

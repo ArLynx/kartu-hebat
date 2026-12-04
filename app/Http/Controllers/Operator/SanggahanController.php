@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Operator;
 
 use App\Enums\DocumentVerificationResult;
+use App\Enums\SanggahanHasilPenilaian;
 use App\Enums\SanggahanStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\SanggahanDecisionRequest;
@@ -45,11 +46,16 @@ class SanggahanController extends Controller
             ->all();
 
         $statusFilter = SanggahanStatus::tryFrom($request->string('status')->trim()->toString());
+        $hasilFilter = SanggahanHasilPenilaian::tryFrom($request->string('hasil')->trim()->toString());
 
         $sanggahans = (clone $baseQuery)
             ->when(
                 $statusFilter !== null,
                 fn (Builder $query) => $query->where('status', $statusFilter->value),
+            )
+            ->when(
+                $hasilFilter !== null,
+                fn (Builder $query) => $query->whereHasilPenilaian($hasilFilter),
             )
             ->with([
                 'application.mahasiswa.profile.village.kecamatan',
@@ -68,6 +74,7 @@ class SanggahanController extends Controller
                 $summary,
             ),
             'statuses' => SanggahanStatus::cases(),
+            'hasilOptions' => SanggahanHasilPenilaian::cases(),
             'periodes' => Periode::query()
                 ->orderByDesc('tahun')
                 ->orderByDesc('tanggal_mulai')
@@ -75,7 +82,7 @@ class SanggahanController extends Controller
         ]);
     }
 
-    public function show(Sanggahan $sanggahan): View
+    public function show(Request $request, Sanggahan $sanggahan): View
     {
         $sanggahan->loadMissing('application');
 
@@ -105,6 +112,10 @@ class SanggahanController extends Controller
             'application' => $sanggahan->application,
             'rejectedDocuments' => $rejectedDocuments,
             'documentVerificationRound' => $currentRound,
+            'canReassessSanggahan' => AgencyVerificationService::canReassessSanggahan(
+                $sanggahan->application,
+                $request->user(),
+            ),
         ]);
     }
 
