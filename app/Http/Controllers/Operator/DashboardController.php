@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Operator;
 
 use App\Enums\ApplicationStatus;
 use App\Enums\ApplicationType;
+use App\Enums\SanggahanStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\Application;
@@ -73,7 +74,18 @@ class DashboardController extends Controller
             ? $this->agencyCoverage($user)
             : collect();
 
-        return view('operator.dashboard', compact('stats', 'recent', 'byDistrict', 'queueStatuses', 'agencyCoverage'));
+        $sanggahanSummary = $user->role === UserRole::OPERATOR_KABUPATEN
+            ? $this->sanggahanSummary($user)
+            : collect();
+
+        return view('operator.dashboard', compact(
+            'stats',
+            'recent',
+            'byDistrict',
+            'queueStatuses',
+            'agencyCoverage',
+            'sanggahanSummary',
+        ));
     }
 
     /**
@@ -142,5 +154,81 @@ class DashboardController extends Controller
                 ];
             })
             ->values();
+    }
+
+    /**
+     * Rekap TMS awal dan sanggahan per jalur pada periode aktif.
+     *
+     * Aplikasi dihitung sebagai TMS awal bila saat ini berstatus TMS atau
+     * memiliki sanggahan. Aplikasi yang sanggahannya dikabulkan sudah
+     * berpindah dari status TMS, sehingga tetap perlu ikut dihitung.
+     *
+     * @return Collection<int, array{
+     *     category: string,
+     *     label: string,
+     *     total: int,
+     *     submitted: int,
+     *     awaiting: int,
+     *     granted: int,
+     *     rejected: int,
+     *     not_submitted: int
+     * }>
+     */
+    private function sanggahanSummary(User $user): Collection
+    {
+        $rows = Application::query()
+            ->visibleTo($user)
+            ->where('applications.periode', config('kartu_hebat.current_period'))
+            ->where(function (Builder $query): void {
+                $query
+                    ->where('applications.status', ApplicationStatus::TMS->value)
+                    ->orWhereHas('sanggahan');
+            })
+            ->leftJoin('sanggahans', 'sanggahans.application_id', '=', 'applications.id')
+            ->select('applications.application_type')
+            ->selectRaw('COUNT(applications.id) as total_tms')
+            ->selectRaw('COUNT(sanggahans.id) as already_submitted')
+            ->selectRaw('SUM(CASE WHEN sanggahans.status = ? THEN 1 ELSE 0 END) as awaiting', [SanggahanStatus::DIAJUKAN->value])
+            ->selectRaw('SUM(CASE WHEN sanggahans.status = ? THEN 1 ELSE 0 END) as granted', [SanggahanStatus::DIKABULKAN->value])
+            ->selectRaw('SUM(CASE WHEN sanggahans.status = ? THEN 1 ELSE 0 END) as rejected', [SanggahanStatus::DITOLAK->value])
+            ->groupBy('applications.application_type')
+            ->get()
+            ->keyBy(fn ($row) => $row->application_type?->value);
+
+        $summary = collect([
+            ApplicationType::AKADEMIK,
+            ApplicationType::NON_AKADEMIK,
+            ApplicationType::TIDAK_MAMPU,
+            ApplicationType::DISABILITAS,
+        ])
+            ->map(function (ApplicationType $type) use ($rows): array {
+                $row = $rows->get($type->value);
+
+                $total = (int) ($row->total_tms ?? 0);
+                $submitted = (int) ($row->already_submitted ?? 0);
+
+                return [
+                    'category' => $type->value,
+                    'label' => $type->label(),
+                    'total' => $total,
+                    'submitted' => $submitted,
+                    'awaiting' => (int) ($row->awaiting ?? 0),
+                    'granted' => (int) ($row->granted ?? 0),
+                    'rejected' => (int) ($row->rejected ?? 0),
+                    'not_submitted' => $total - $submitted,
+                ];
+            })
+            ->values();
+
+        return $summary->push([
+            'category' => 'TOTAL',
+            'label' => 'Total',
+            'total' => $summary->sum('total'),
+            'submitted' => $summary->sum('submitted'),
+            'awaiting' => $summary->sum('awaiting'),
+            'granted' => $summary->sum('granted'),
+            'rejected' => $summary->sum('rejected'),
+            'not_submitted' => $summary->sum('not_submitted'),
+        ]);
     }
 }

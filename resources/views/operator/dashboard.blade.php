@@ -94,6 +94,48 @@
 </section>
 @endif
 
+@if($sanggahanSummary->isNotEmpty())
+<section class="table-shell mt-7">
+    <div class="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+            <h2 class="text-lg font-bold">Rekap TMS &amp; Sanggahan per Jalur</h2>
+            <p class="mt-1 text-xs text-slate-500">TMS awal dan perkembangan sanggahan pada periode {{ config('kartu_hebat.current_period') }}.</p>
+        </div>
+        <a href="{{ route('operator.sanggahan.index') }}" class="text-sm font-semibold text-brand-600">Lihat Sanggahan</a>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Jalur</th>
+                    <th class="text-right">Total TMS Awal</th>
+                    <th class="text-right">Sudah Sanggah</th>
+                    <th class="text-right">Diajukan</th>
+                    <th class="text-right">Dikabulkan</th>
+                    <th class="text-right">Ditolak</th>
+                    <th class="text-right">Belum Sanggah</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($sanggahanSummary as $row)
+                    <tr @class(['bg-slate-50 font-bold' => $row['category'] === 'TOTAL'])>
+                        <td class="{{ $row['category'] === 'TOTAL' ? 'text-slate-900' : 'font-semibold text-slate-700' }}">
+                            {{ $row['label'] }}
+                        </td>
+                        <td class="text-right font-medium">{{ number_format($row['total']) }}</td>
+                        <td class="text-right font-medium">{{ number_format($row['submitted']) }}</td>
+                        <td class="text-right font-medium {{ $row['awaiting'] > 0 ? 'text-amber-600' : 'text-slate-400' }}">{{ number_format($row['awaiting']) }}</td>
+                        <td class="text-right font-medium {{ $row['granted'] > 0 ? 'text-emerald-600' : 'text-slate-400' }}">{{ number_format($row['granted']) }}</td>
+                        <td class="text-right font-medium {{ $row['rejected'] > 0 ? 'text-rose-600' : 'text-slate-400' }}">{{ number_format($row['rejected']) }}</td>
+                        <td class="text-right font-medium">{{ number_format($row['not_submitted']) }}</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</section>
+@endif
+
 <div class="mt-7 grid gap-6 xl:grid-cols-[1.15fr_.85fr]">
     <section class="card p-6">
         <div class="flex items-center justify-between">
