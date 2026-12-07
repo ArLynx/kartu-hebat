@@ -8,6 +8,7 @@ use App\Enums\DocumentVerificationResult;
 use App\Enums\SanggahanStatus;
 use App\Enums\UserRole;
 use App\Enums\VerificationDecision;
+use App\Exports\SanggahanExport;
 use App\Models\AgencyVerification;
 use App\Models\Application;
 use App\Models\Document;
@@ -26,6 +27,7 @@ use App\Models\Village;
 use Database\Seeders\RegionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
 
 class OperatorSanggahanQueueTest extends TestCase
@@ -126,6 +128,187 @@ class OperatorSanggahanQueueTest extends TestCase
             ->assertOk()
             ->assertSee($budiSanggahan->application->nomor_pengajuan)
             ->assertDontSee($fajarSanggahan->application->nomor_pengajuan);
+    }
+
+    public function test_queue_can_be_filtered_by_application_type(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+
+        $sanggahans = [];
+
+        foreach (ApplicationType::cases() as $type) {
+            $student = $this->student($this->mainKabupaten(), 'Mahasiswa '.$type->label());
+            $application = $this->applicationFor($student, $periode, $type);
+            $sanggahans[$type->value] = $this->sanggahanFor($application);
+        }
+
+        foreach (ApplicationType::cases() as $type) {
+            $response = $this->actingAs($operator)
+                ->get(route('operator.sanggahan.index', ['application_type' => $type->value]));
+
+            $response->assertOk()
+                ->assertSee($sanggahans[$type->value]->application->nomor_pengajuan);
+
+            foreach (ApplicationType::cases() as $otherType) {
+                if ($otherType === $type) {
+                    continue;
+                }
+
+                $response->assertDontSee($sanggahans[$otherType->value]->application->nomor_pengajuan);
+            }
+        }
+    }
+
+    public function test_sanggahan_export_uses_active_filters_and_filename(): void
+    {
+        Excel::fake();
+
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+
+        $this->sanggahanFor(
+            $this->applicationFor($this->student($this->mainKabupaten(), 'Fajar Pratama'), $periode, ApplicationType::TIDAK_MAMPU),
+        );
+        $this->sanggahanFor(
+            $this->applicationFor($this->student($this->mainKabupaten(), 'Siti Aminah'), $periode, ApplicationType::AKADEMIK),
+        );
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.export', [
+                'periode_id' => $periode->id,
+                'application_type' => ApplicationType::TIDAK_MAMPU->value,
+            ]))
+            ->assertSuccessful();
+
+        Excel::assertDownloaded(
+            'rekap-sanggahan-periode-'.$periode->id.'-tidak_mampu.xlsx',
+        );
+    }
+
+    public function test_sanggahan_export_generates_excel_file(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+
+        $this->sanggahanFor(
+            $this->applicationFor($this->student($this->mainKabupaten(), 'Fajar Pratama'), $periode),
+        );
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.export'))
+            ->assertSuccessful();
+    }
+
+    public function test_sanggahan_export_all_data_ignores_filters_but_stays_within_operator_region(): void
+    {
+        Excel::fake();
+
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periodeA = $this->periode(['nama' => 'Periode Beasiswa 2026']);
+        $periodeB = $this->periode(['tahun' => 2025, 'nama' => 'Periode Beasiswa 2025']);
+
+        $ownA = $this->sanggahanFor(
+            $this->applicationFor($this->student($this->mainKabupaten(), 'Fajar Pratama'), $periodeA),
+        );
+        $ownB = $this->sanggahanFor(
+            $this->applicationFor($this->student($this->mainKabupaten(), 'Siti Aminah'), $periodeB),
+        );
+        $other = $this->sanggahanFor(
+            $this->applicationFor($this->student($this->otherKabupaten(), 'Budi Santoso'), $periodeA),
+        );
+
+        $export = new SanggahanExport($operator);
+        $ids = $export->query()->pluck('id');
+
+        $this->assertTrue($ids->contains($ownA->id));
+        $this->assertTrue($ids->contains($ownB->id));
+        $this->assertFalse($ids->contains($other->id));
+
+        $this->actingAs($operator)
+            ->get(route('operator.sanggahan.export', [
+                'all' => 1,
+                'periode_id' => $periodeA->id,
+                'application_type' => ApplicationType::AKADEMIK->value,
+            ]))
+            ->assertSuccessful();
+
+        Excel::assertDownloaded('rekap-sanggahan-semua-data.xlsx');
+    }
+
+    public function test_sanggahan_export_includes_rejection_reason_desil_and_semester(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $student = $this->student($this->mainKabupaten(), 'Fajar Pratama');
+        $application = $this->applicationFor($student, $periode, ApplicationType::TIDAK_MAMPU);
+
+        AgencyVerification::query()->create([
+            'application_id' => $application->id,
+            'verifier_id' => User::factory()->create(['role' => UserRole::OPERATOR_SOSIAL])->id,
+            'agency' => 'sosial',
+            'decision' => VerificationDecision::MS,
+            'notes' => 'Desil terverifikasi.',
+            'metadata' => ['desil' => 3],
+            'verified_at' => now(),
+        ]);
+
+        $sanggahan = $this->sanggahanFor($application);
+        $export = new SanggahanExport($operator);
+        $row = $export->map($export->query()->findOrFail($sanggahan->id));
+        $headings = $export->headings();
+
+        $this->assertSame(5, $row[array_search('Semester', $headings, true)]);
+        $this->assertSame(3, $row[array_search('Desil', $headings, true)]);
+        $this->assertSame('Dukcapil', $row[array_search('Dinas Penolak (TMS)', $headings, true)]);
+        $this->assertSame(
+            'Dukcapil: NIK tidak sesuai dengan dokumen kependudukan.',
+            $row[array_search('Alasan Penolakan Dinas', $headings, true)],
+        );
+    }
+
+    public function test_sanggahan_export_keeps_original_rejection_reason_after_grant(): void
+    {
+        $operator = $this->kabupatenOperator($this->mainKabupaten());
+        $periode = $this->periode();
+        $application = $this->applicationFor(
+            $this->student($this->mainKabupaten(), 'Fajar Pratama'),
+            $periode,
+        );
+        $sanggahan = $this->sanggahanFor($application, SanggahanStatus::DIKABULKAN);
+
+        $application->agencyVerifications()->delete();
+
+        VerificationLog::query()->create([
+            'application_id' => $application->id,
+            'actor_id' => $operator->id,
+            'from_status' => ApplicationStatus::TMS->value,
+            'to_status' => ApplicationStatus::VERIFIKASI_DINAS->value,
+            'action' => 'sanggahan_granted',
+            'notes' => 'Sanggahan dikabulkan untuk dinilai ulang.',
+            'metadata' => [
+                'annulled_agencies' => ['dukcapil'],
+                'annulled_verifications' => [[
+                    'agency' => 'dukcapil',
+                    'agency_label' => 'Dinas Kependudukan dan Pencatatan Sipil',
+                    'decision' => VerificationDecision::TMS->value,
+                    'notes' => 'NIK tidak sesuai dengan dokumen kependudukan.',
+                ]],
+            ],
+        ]);
+
+        $export = new SanggahanExport($operator);
+        $row = $export->map($export->query()->findOrFail($sanggahan->id));
+        $headings = $export->headings();
+
+        $this->assertSame(
+            'Dinas Kependudukan dan Pencatatan Sipil',
+            $row[array_search('Dinas Penolak (TMS)', $headings, true)],
+        );
+        $this->assertSame(
+            'Dinas Kependudukan dan Pencatatan Sipil: NIK tidak sesuai dengan dokumen kependudukan.',
+            $row[array_search('Alasan Penolakan Dinas', $headings, true)],
+        );
     }
 
     public function test_queue_summary_counts_follow_periode_filter_and_exclude_other_regions(): void
@@ -304,6 +487,10 @@ class OperatorSanggahanQueueTest extends TestCase
 
         $this->actingAs($agencyOperator)
             ->get(route('operator.sanggahan.index'))
+            ->assertForbidden();
+
+        $this->actingAs($agencyOperator)
+            ->get(route('operator.sanggahan.export'))
             ->assertForbidden();
 
         $this->actingAs($agencyOperator)
@@ -499,12 +686,15 @@ class OperatorSanggahanQueueTest extends TestCase
         ], $attributes));
     }
 
-    private function applicationFor(User $student, Periode $periode): Application
-    {
+    private function applicationFor(
+        User $student,
+        Periode $periode,
+        ApplicationType $type = ApplicationType::AKADEMIK,
+    ): Application {
         $kategori = KategoriBeasiswa::query()->create([
             'periode_id' => $periode->id,
             'kode' => 'KAT-'.Str::random(10),
-            'application_type' => ApplicationType::AKADEMIK,
+            'application_type' => $type,
             'nama' => 'Kategori Pengujian',
             'kuota' => 10,
             'aktif' => true,
@@ -526,7 +716,7 @@ class OperatorSanggahanQueueTest extends TestCase
             'nomor_pengajuan' => $pendaftaran->nomor_pendaftaran,
             'periode' => $periode->nama,
             'status' => ApplicationStatus::TMS,
-            'application_type' => ApplicationType::AKADEMIK,
+            'application_type' => $type,
             'submitted_at' => now(),
             'locked_at' => now(),
         ]);

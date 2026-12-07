@@ -2,19 +2,22 @@
 
 namespace App\Http\Controllers\Operator;
 
+use App\Enums\ApplicationType;
 use App\Enums\DocumentVerificationResult;
 use App\Enums\SanggahanHasilPenilaian;
 use App\Enums\SanggahanStatus;
+use App\Exports\SanggahanExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\SanggahanDecisionRequest;
 use App\Models\Periode;
 use App\Models\Sanggahan;
 use App\Services\AgencyVerificationService;
 use App\Services\SanggahanService;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class SanggahanController extends Controller
 {
@@ -22,41 +25,22 @@ class SanggahanController extends Controller
     {
         $user = $request->user();
 
-        $baseQuery = Sanggahan::query()
-            ->whereHas('application', fn (Builder $application) => $application->visibleTo($user))
-            ->when(
-                $request->filled('periode_id'),
-                fn (Builder $query) => $query->where('periode_id', $request->integer('periode_id')),
-            )
-            ->when($request->filled('q'), function (Builder $query) use ($request): void {
-                $search = '%'.$request->string('q')->trim()->toString().'%';
-
-                $query->whereHas('application', function (Builder $application) use ($search): void {
-                    $application
-                        ->where('nomor_pengajuan', 'like', $search)
-                        ->orWhereHas('mahasiswa', fn (Builder $student) => $student->where('name', 'like', $search));
-                });
-            });
-
-        $summary = (clone $baseQuery)
+        $summary = Sanggahan::query()
+            ->filteredQueue($user, $request->only(['periode_id', 'q']))
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status')
             ->mapWithKeys(fn ($total, $status): array => [(string) $status => (int) $total])
             ->all();
 
-        $statusFilter = SanggahanStatus::tryFrom($request->string('status')->trim()->toString());
-        $hasilFilter = SanggahanHasilPenilaian::tryFrom($request->string('hasil')->trim()->toString());
-
-        $sanggahans = (clone $baseQuery)
-            ->when(
-                $statusFilter !== null,
-                fn (Builder $query) => $query->where('status', $statusFilter->value),
-            )
-            ->when(
-                $hasilFilter !== null,
-                fn (Builder $query) => $query->whereHasilPenilaian($hasilFilter),
-            )
+        $sanggahans = Sanggahan::query()
+            ->filteredQueue($user, $request->only([
+                'periode_id',
+                'application_type',
+                'status',
+                'hasil',
+                'q',
+            ]))
             ->with([
                 'application.mahasiswa.profile.village.kecamatan',
                 'application.pendaftaran.jalurBeasiswa',
@@ -75,11 +59,29 @@ class SanggahanController extends Controller
             ),
             'statuses' => SanggahanStatus::cases(),
             'hasilOptions' => SanggahanHasilPenilaian::cases(),
+            'applicationTypes' => ApplicationType::cases(),
             'periodes' => Periode::query()
                 ->orderByDesc('tahun')
                 ->orderByDesc('tanggal_mulai')
                 ->get(),
         ]);
+    }
+
+    public function export(Request $request): BinaryFileResponse
+    {
+        $filters = $request->boolean('all')
+            ? []
+            : $request->only([
+                'periode_id',
+                'application_type',
+                'status',
+                'hasil',
+                'q',
+            ]);
+
+        $export = new SanggahanExport($request->user(), $filters);
+
+        return Excel::download($export, $export->filename());
     }
 
     public function show(Request $request, Sanggahan $sanggahan): View

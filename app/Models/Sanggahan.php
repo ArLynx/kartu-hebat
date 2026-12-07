@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplicationType;
 use App\Enums\SanggahanHasilPenilaian;
 use App\Enums\SanggahanStatus;
 use App\Traits\Auditable;
@@ -44,6 +45,52 @@ class Sanggahan extends Model
             ApplicationStatus::TMS => SanggahanHasilPenilaian::TMS,
             default => SanggahanHasilPenilaian::MENUNGGU_PENILAIAN_ULANG,
         };
+    }
+
+    /**
+     * Antrean sanggahan yang terlihat oleh operator, lengkap dengan filter
+     * daftar dan ekspor Excel.
+     *
+     * @param  array{periode_id?: int|string|null, application_type?: string|null, status?: string|null, hasil?: string|null, q?: string|null}  $filters
+     */
+    public function scopeFilteredQueue(Builder $query, User $user, array $filters = []): Builder
+    {
+        $applicationType = ApplicationType::tryFrom((string) ($filters['application_type'] ?? ''));
+        $status = SanggahanStatus::tryFrom((string) ($filters['status'] ?? ''));
+        $hasil = SanggahanHasilPenilaian::tryFrom((string) ($filters['hasil'] ?? ''));
+        $periodeId = $filters['periode_id'] ?? null;
+        $search = trim((string) ($filters['q'] ?? ''));
+
+        return $query
+            ->whereHas('application', fn (Builder $application) => $application->visibleTo($user))
+            ->when(
+                filled($periodeId),
+                fn (Builder $query) => $query->where('periode_id', (int) $periodeId),
+            )
+            ->when(
+                $applicationType !== null,
+                fn (Builder $query) => $query->whereHas(
+                    'application',
+                    fn (Builder $application) => $application->where('application_type', $applicationType->value),
+                ),
+            )
+            ->when(
+                $status !== null,
+                fn (Builder $query) => $query->where('status', $status->value),
+            )
+            ->when(
+                $hasil !== null,
+                fn (Builder $query) => $query->whereHasilPenilaian($hasil),
+            )
+            ->when($search !== '', function (Builder $query) use ($search): void {
+                $like = '%'.$search.'%';
+
+                $query->whereHas('application', function (Builder $application) use ($like): void {
+                    $application
+                        ->where('nomor_pengajuan', 'like', $like)
+                        ->orWhereHas('mahasiswa', fn (Builder $student) => $student->where('name', 'like', $like));
+                });
+            });
     }
 
     public function scopeWhereHasilPenilaian(Builder $query, SanggahanHasilPenilaian $hasil): Builder

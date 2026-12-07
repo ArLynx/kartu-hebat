@@ -250,6 +250,7 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'nocache'])
                 Route::middleware('role:operator_kabupaten')->group(function (): void {
                     Route::get('/rekonsiliasi', [ReconciliationController::class, 'index'])->name('reconciliation');
                     Route::get('/sanggahan', [OperatorSanggahanController::class, 'index'])->name('sanggahan.index');
+                    Route::get('/sanggahan/export', [OperatorSanggahanController::class, 'export'])->name('sanggahan.export');
                     Route::get('/sanggahan/{sanggahan}', [OperatorSanggahanController::class, 'show'])->name('sanggahan.show');
                     Route::post('/sanggahan/{sanggahan}/keputusan', [OperatorSanggahanController::class, 'decide'])->name('sanggahan.decide');
                     Route::get('/seleksi', [SelectionController::class, 'index'])->name('selection');

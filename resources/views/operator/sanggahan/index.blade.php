@@ -13,6 +13,19 @@
                 Sanggahan atas keputusan TMS pada wilayah kabupaten Anda, beserta ringkasan statusnya.
             </p>
         </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('operator.sanggahan.export', array_filter(request()->except(['page']))) }}"
+               class="btn-secondary !py-2 bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
+               title="Unduh Excel sesuai filter aktif">
+                <x-icon name="download" class="h-4 w-4" /> Unduh Excel (Filter Ini)
+            </a>
+            <a href="{{ route('operator.sanggahan.export', ['all' => 1]) }}"
+               class="btn-secondary !py-2 bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100"
+               title="Unduh seluruh data sanggahan kabupaten">
+                <x-icon name="download" class="h-4 w-4" /> Unduh Semua Data
+            </a>
+        </div>
     </div>
 
     <div>
@@ -35,12 +48,12 @@
             {{ $summary[\App\Enums\SanggahanStatus::DIAJUKAN->value] }} diajukan &middot;
             {{ $summary[\App\Enums\SanggahanStatus::DIKABULKAN->value] }} dikabulkan &middot;
             {{ $summary[\App\Enums\SanggahanStatus::DITOLAK->value] }} ditolak.
-            Filter status dan hasil penilaian ulang tidak mempersempit ringkasan ini.
+            Filter status, jenis beasiswa, dan hasil penilaian ulang tidak mempersempit ringkasan ini.
         </p>
     </div>
 
     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <form method="GET" action="{{ route('operator.sanggahan.index') }}" class="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
+        <form method="GET" action="{{ route('operator.sanggahan.index') }}" class="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
             <div>
                 <label for="periode_id" class="form-label text-xs">Periode</label>
                 <select id="periode_id" name="periode_id" class="form-input text-sm" onchange="this.form.submit()">
@@ -66,6 +79,18 @@
             </div>
 
             <div>
+                <label for="application_type" class="form-label text-xs">Jenis Beasiswa</label>
+                <select id="application_type" name="application_type" class="form-input text-sm" onchange="this.form.submit()">
+                    <option value="">Semua Jenis Beasiswa</option>
+                    @foreach ($applicationTypes as $type)
+                        <option value="{{ $type->value }}" @selected(request('application_type') === $type->value)>
+                            {{ $type->label() }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div>
                 <label for="hasil" class="form-label text-xs">Hasil Penilaian Ulang</label>
                 <select id="hasil" name="hasil" class="form-input text-sm" onchange="this.form.submit()">
                     <option value="">Semua Hasil</option>
@@ -77,14 +102,14 @@
                 </select>
             </div>
 
-            <div class="md:col-span-3 xl:col-span-2">
+            <div class="md:col-span-2 xl:col-span-2">
                 <label for="q" class="form-label text-xs">Cari Nomor Pengajuan / Nama</label>
                 <div class="flex gap-2">
                     <input id="q" name="q" type="text" class="form-input text-sm" placeholder="Nomor pengajuan atau nama mahasiswa" value="{{ request('q') }}">
                     <button type="submit" class="btn-primary shrink-0 px-3">
                         <x-icon name="search" class="h-4 w-4" />
                     </button>
-                    @if (request()->hasAny(['periode_id', 'status', 'hasil', 'q']))
+                    @if (request()->hasAny(['periode_id', 'status', 'application_type', 'hasil', 'q']))
                         <a href="{{ route('operator.sanggahan.index') }}" class="btn-secondary shrink-0 px-3" title="Reset filter">
                             ✕
                         </a>
