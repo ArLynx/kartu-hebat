@@ -56,7 +56,7 @@ class SelectionController extends Controller
             ?? ApplicationType::AKADEMIK;
 
         $selectedJalurId = $request->filled('jalur_beasiswa_id') ? $request->integer('jalur_beasiswa_id') : null;
-        $statusFilter = $request->string('status_filter')->trim()->toString();
+        $statusFilter = $this->normalizedStatusFilter($request->string('status_filter')->trim()->toString());
 
         $jalurBeasiswas = JalurBeasiswa::query()->where('aktif', true)->orderBy('urutan')->get();
 
@@ -80,11 +80,27 @@ class SelectionController extends Controller
             ]);
 
         if ($statusFilter === 'diterima') {
-            $query->where('applications.status', ApplicationStatus::DITERIMA->value);
+            $query->whereHas('selection', fn (Builder $selection) => $selection->whereNotNull('published_at'))
+                ->where('applications.status', ApplicationStatus::DITERIMA->value);
         } elseif ($statusFilter === 'ditolak') {
-            $query->where('applications.status', ApplicationStatus::DITOLAK->value);
-        } elseif ($statusFilter === 'kandidat') {
-            $query->where('applications.status', ApplicationStatus::SELEKSI_KABUPATEN->value);
+            $query->whereHas('selection', fn (Builder $selection) => $selection->whereNotNull('published_at'))
+                ->where('applications.status', ApplicationStatus::DITOLAK->value);
+        } elseif ($statusFilter === 'internal_diterima') {
+            $query->whereHas('selection', fn (Builder $selection) => $selection
+                ->whereNull('published_at')
+                ->whereManualDecision(ApplicationStatus::DITERIMA));
+        } elseif ($statusFilter === 'internal_ditolak') {
+            $query->whereHas('selection', fn (Builder $selection) => $selection
+                ->whereNull('published_at')
+                ->whereManualDecision(ApplicationStatus::DITOLAK));
+        } elseif ($statusFilter === 'menunggu') {
+            $query->whereDoesntHave('selection', function (Builder $selection): void {
+                $selection->where(function (Builder $decided): void {
+                    $decided->whereNotNull('published_at')
+                        ->orWhere(fn (Builder $accepted) => $accepted->whereManualDecision(ApplicationStatus::DITERIMA))
+                        ->orWhere(fn (Builder $rejected) => $rejected->whereManualDecision(ApplicationStatus::DITOLAK));
+                });
+            });
         }
 
         if ($selectedJalurId) {
@@ -274,6 +290,13 @@ class SelectionController extends Controller
             'isCurrentPeriod' => $isCurrentPeriod,
             'hasReopenedSanggahan' => $hasReopenedSanggahan,
         ]);
+    }
+
+    private function normalizedStatusFilter(string $statusFilter): string
+    {
+        return in_array($statusFilter, ['menunggu', 'internal_diterima', 'internal_ditolak', 'diterima', 'ditolak'], true)
+            ? $statusFilter
+            : '';
     }
 
     public function exportTms(Request $request): BinaryFileResponse

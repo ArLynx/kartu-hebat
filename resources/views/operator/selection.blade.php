@@ -326,9 +326,11 @@
             <label for="status_filter" class="text-xs font-bold text-slate-600">Status Kandidat:</label>
             <select id="status_filter" name="status_filter" class="form-input !py-1.5 text-xs font-semibold" onchange="this.form.submit()">
                 <option value="" @selected(empty($statusFilter))>Semua Status</option>
-                <option value="kandidat" @selected($statusFilter === 'kandidat')>Siap Seleksi (Kandidat)</option>
-                <option value="diterima" @selected($statusFilter === 'diterima')>Diterima (Lulus)</option>
-                <option value="ditolak" @selected($statusFilter === 'ditolak')>Ditolak</option>
+                <option value="menunggu" @selected($statusFilter === 'menunggu')>Menunggu Penetapan</option>
+                <option value="internal_diterima" @selected($statusFilter === 'internal_diterima')>Internal: Diterima (Belum Dipublikasikan)</option>
+                <option value="internal_ditolak" @selected($statusFilter === 'internal_ditolak')>Internal: Ditolak (Belum Dipublikasikan)</option>
+                <option value="diterima" @selected($statusFilter === 'diterima')>Diterima (Dipublikasikan)</option>
+                <option value="ditolak" @selected($statusFilter === 'ditolak')>Ditolak (Dipublikasikan)</option>
             </select>
         </form>
     </div>
