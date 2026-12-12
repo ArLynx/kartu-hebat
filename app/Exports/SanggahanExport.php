@@ -45,6 +45,7 @@ class SanggahanExport implements FromQuery, ShouldAutoSize, WithColumnFormatting
             ->with([
                 'application.mahasiswa.profile.village.kecamatan',
                 'application.pendaftaran.jalurBeasiswa',
+                'application.pendaftaran.pendidikan',
                 'application.agencyVerifications',
                 'application.verificationLogs' => fn ($query) => $query->where('action', 'sanggahan_granted'),
                 'periode',
@@ -69,6 +70,7 @@ class SanggahanExport implements FromQuery, ShouldAutoSize, WithColumnFormatting
             'Program Studi',
             'Semester',
             'IPK',
+            'UKT',
             'Jenis Beasiswa',
             'Kategori Beasiswa',
             'Kecamatan',
@@ -106,6 +108,9 @@ class SanggahanExport implements FromQuery, ShouldAutoSize, WithColumnFormatting
             $profile?->program_studi ?? '-',
             $profile?->semester ?? '-',
             $profile?->ipk !== null ? (float) $profile->ipk : '-',
+            $application?->pendaftaran?->pendidikan?->nominal_ukt !== null
+                ? (float) $application->pendaftaran->pendidikan->nominal_ukt
+                : '-',
             $application?->application_type?->label() ?? '-',
             $application?->pendaftaran?->jalurBeasiswa?->nama ?? '-',
             $profile?->village?->kecamatan?->name ?? '-',

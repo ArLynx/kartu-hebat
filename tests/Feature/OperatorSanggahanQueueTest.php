@@ -19,6 +19,7 @@ use App\Models\KategoriBeasiswa;
 use App\Models\Kecamatan;
 use App\Models\MahasiswaProfile;
 use App\Models\Pendaftaran;
+use App\Models\Pendidikan;
 use App\Models\Periode;
 use App\Models\Sanggahan;
 use App\Models\User;
@@ -236,12 +237,18 @@ class OperatorSanggahanQueueTest extends TestCase
         Excel::assertDownloaded('rekap-sanggahan-semua-data.xlsx');
     }
 
-    public function test_sanggahan_export_includes_rejection_reason_desil_semester_and_ipk(): void
+    public function test_sanggahan_export_includes_rejection_reason_desil_semester_ipk_and_ukt(): void
     {
         $operator = $this->kabupatenOperator($this->mainKabupaten());
         $periode = $this->periode();
         $student = $this->student($this->mainKabupaten(), 'Fajar Pratama');
         $application = $this->applicationFor($student, $periode, ApplicationType::TIDAK_MAMPU);
+
+        Pendidikan::query()->create([
+            'pendaftaran_id' => $application->pendaftaran_id,
+            'nim' => 'KHM-UKT-'.$application->id,
+            'nominal_ukt' => 5000000,
+        ]);
 
         AgencyVerification::query()->create([
             'application_id' => $application->id,
@@ -260,6 +267,7 @@ class OperatorSanggahanQueueTest extends TestCase
 
         $this->assertSame(5, $row[array_search('Semester', $headings, true)]);
         $this->assertSame(3.75, $row[array_search('IPK', $headings, true)]);
+        $this->assertSame(5000000.0, $row[array_search('UKT', $headings, true)]);
         $this->assertSame(3, $row[array_search('Desil', $headings, true)]);
         $this->assertSame('Dukcapil', $row[array_search('Dinas Penolak (TMS)', $headings, true)]);
         $this->assertSame(
