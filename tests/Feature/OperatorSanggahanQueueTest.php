@@ -236,7 +236,7 @@ class OperatorSanggahanQueueTest extends TestCase
         Excel::assertDownloaded('rekap-sanggahan-semua-data.xlsx');
     }
 
-    public function test_sanggahan_export_includes_rejection_reason_desil_and_semester(): void
+    public function test_sanggahan_export_includes_rejection_reason_desil_semester_and_ipk(): void
     {
         $operator = $this->kabupatenOperator($this->mainKabupaten());
         $periode = $this->periode();
@@ -259,6 +259,7 @@ class OperatorSanggahanQueueTest extends TestCase
         $headings = $export->headings();
 
         $this->assertSame(5, $row[array_search('Semester', $headings, true)]);
+        $this->assertSame(3.75, $row[array_search('IPK', $headings, true)]);
         $this->assertSame(3, $row[array_search('Desil', $headings, true)]);
         $this->assertSame('Dukcapil', $row[array_search('Dinas Penolak (TMS)', $headings, true)]);
         $this->assertSame(
