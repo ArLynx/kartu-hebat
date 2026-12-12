@@ -489,24 +489,42 @@
                                     Keputusan telah dikunci setelah publikasi.
                                 </div>
                             @else
-                                <form method="POST" action="{{ route('operator.selection.store', $application) }}" class="flex items-center gap-2">
+                                @php
+                                    $currentDecision = $application->selection?->manualDecisionStatus();
+                                    $isOldSelectionRow = (string) old('selection_row') === (string) $application->id;
+                                    $selectedDecision = $isOldSelectionRow
+                                        ? old('decision', $currentDecision?->value)
+                                        : $currentDecision?->value;
+                                    $notesValue = $isOldSelectionRow ? old('notes') : $application->selection?->notes;
+                                @endphp
+                                <form method="POST" action="{{ route('operator.selection.store', $application) }}"
+                                      class="flex min-w-[320px] flex-col gap-2"
+                                      x-data="{ decision: @js((string) ($selectedDecision ?? '')) }">
                                     @csrf
-                                    @php
-                                        $currentDecision = $application->selection?->manualDecisionStatus();
-                                    @endphp
-                                    <select name="decision" 
-                                            class="form-input !w-32 !py-2 text-xs font-semibold rounded-lg transition-colors
-                                                   {{ $currentDecision === \App\Enums\ApplicationStatus::DITERIMA ? '!border-emerald-500 !bg-emerald-50 !text-emerald-800' : ($currentDecision === \App\Enums\ApplicationStatus::DITOLAK ? '!border-rose-500 !bg-rose-50 !text-rose-800' : '!border-slate-300 text-slate-700') }}"
-                                            onchange="this.className = 'form-input !w-32 !py-2 text-xs font-semibold rounded-lg transition-colors ' + (this.value === 'DITERIMA' ? '!border-emerald-500 !bg-emerald-50 !text-emerald-800' : (this.value === 'DITOLAK' ? '!border-rose-500 !bg-rose-50 !text-rose-800' : '!border-slate-300 text-slate-700'))"
-                                            required>
-                                        <option value="">Pilih</option>
-                                        <option value="DITERIMA" @selected($currentDecision === \App\Enums\ApplicationStatus::DITERIMA)>Diterima</option>
-                                        <option value="DITOLAK" @selected($currentDecision === \App\Enums\ApplicationStatus::DITOLAK)>Ditolak</option>
-                                    </select>
-                                    <input name="notes" class="form-input !w-32 !py-2 text-xs" placeholder="Catatan" value="{{ $application->selection?->notes }}">
-                                    <button class="btn-primary !px-3 !py-2 shrink-0" title="Simpan keputusan">
-                                        <x-icon name="check" class="h-4 w-4" />
-                                    </button>
+                                    <input type="hidden" name="selection_row" value="{{ $application->id }}">
+                                    <div class="flex items-center gap-2">
+                                        <select name="decision"
+                                                x-model="decision"
+                                                :class="decision === 'DITERIMA'
+                                                    ? '!border-emerald-500 !bg-emerald-50 !text-emerald-800'
+                                                    : (decision === 'DITOLAK'
+                                                        ? '!border-rose-500 !bg-rose-50 !text-rose-800'
+                                                        : '!border-slate-300 text-slate-700')"
+                                                class="form-input !w-32 !py-2 text-xs font-semibold rounded-lg transition-colors"
+                                                required>
+                                            <option value="">Pilih</option>
+                                            <option value="DITERIMA" @selected($selectedDecision === 'DITERIMA')>Diterima</option>
+                                            <option value="DITOLAK" @selected($selectedDecision === 'DITOLAK')>Ditolak</option>
+                                        </select>
+                                        <button class="btn-primary !px-3 !py-2 shrink-0" title="Simpan keputusan">
+                                            <x-icon name="check" class="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                    <textarea name="notes" rows="3" maxlength="3000"
+                                              x-bind:required="decision === 'DITOLAK'"
+                                              class="form-input !py-2 text-xs"
+                                              placeholder="Alasan penolakan — wajib jika Ditolak, tampil di dashboard mahasiswa setelah publikasi">{{ $notesValue }}</textarea>
+                                    <p class="text-[11px] leading-4 text-slate-500">Catatan ini hanya tampil ke mahasiswa sebagai alasan penolakan jika kandidat Ditolak, setelah hasil dipublikasikan.</p>
                                 </form>
                             @endif
                         </td>

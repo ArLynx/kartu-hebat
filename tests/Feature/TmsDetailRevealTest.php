@@ -248,6 +248,45 @@ class TmsDetailRevealTest extends TestCase
             ->assertDontSee('Menunggu Pengumuman Hasil');
     }
 
+    public function test_rejected_application_shows_the_rejection_reason_on_the_dashboard(): void
+    {
+        $student = $this->student();
+        $periode = $this->periode();
+        [, $application] = $this->applicationFor($student, $periode, ApplicationStatus::DITOLAK);
+        $application->update(['catatan' => 'Tidak memenuhi ambang skor penerima.']);
+
+        $this->actingAs($student)
+            ->get(route('mahasiswa.dashboard'))
+            ->assertOk()
+            ->assertSee('Alasan penolakan')
+            ->assertSee('Tidak memenuhi ambang skor penerima.');
+    }
+
+    public function test_rejected_application_without_a_note_shows_the_default_reason_on_the_dashboard(): void
+    {
+        $student = $this->student();
+        $periode = $this->periode();
+        $this->applicationFor($student, $periode, ApplicationStatus::DITOLAK);
+
+        $this->actingAs($student)
+            ->get(route('mahasiswa.dashboard'))
+            ->assertOk()
+            ->assertSee('Alasan penolakan')
+            ->assertSee('Tidak termasuk dalam peringkat kuota penerima beasiswa periode ini.');
+    }
+
+    public function test_accepted_application_does_not_show_a_rejection_reason_on_the_dashboard(): void
+    {
+        $student = $this->student();
+        $periode = $this->periode();
+        $this->applicationFor($student, $periode, ApplicationStatus::DITERIMA);
+
+        $this->actingAs($student)
+            ->get(route('mahasiswa.dashboard'))
+            ->assertOk()
+            ->assertDontSee('Alasan penolakan');
+    }
+
     public function test_tms_notification_before_reveal_does_not_leak_verifier_notes(): void
     {
         $student = $this->student();

@@ -78,6 +78,37 @@ class SelectionDecisionTest extends TestCase
             ->assertSessionHas('error', 'Penetapan penerima untuk periode lampau telah dikunci dan tidak dapat diubah.');
     }
 
+    public function test_rejection_requires_a_reason_for_students(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection();
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.store', $candidate), ['decision' => 'DITOLAK'])
+            ->assertRedirect()
+            ->assertSessionHasErrors('notes');
+
+        $this->assertNull($candidate->fresh()->selection->manual_decision);
+    }
+
+    public function test_rejection_saves_the_reason_shown_to_students(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection();
+        $reason = 'Tidak masuk peringkat kuota penerima beasiswa periode ini.';
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.store', $candidate), [
+                'decision' => 'DITOLAK',
+                'notes' => $reason,
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('DITOLAK', $candidate->fresh()->selection->manual_decision);
+        $this->assertSame($reason, $candidate->fresh()->selection->notes);
+    }
+
     private function kabupatenOperator(): User
     {
         $village = Village::query()->with('kecamatan')->firstOrFail();

@@ -164,10 +164,17 @@
                             <a href="{{ route('mahasiswa.sanggahan.index') }}" class="btn-secondary shrink-0">Lihat Jadwal</a>
                         </div>
                     @endif
-                    @if ($pendaftaran->application->catatan && $pendaftaran->application->tmsDetailsRevealed())
+                    @if ($pendaftaran->application->status === \App\Enums\ApplicationStatus::DITOLAK)
+                        <div
+                            class="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-900">
+                            <strong>Alasan penolakan:</strong>
+                            <p class="mt-1 whitespace-pre-line">{{ $pendaftaran->application->catatan ?: 'Tidak termasuk dalam peringkat kuota penerima beasiswa periode ini.' }}</p>
+                        </div>
+                    @elseif ($pendaftaran->application->catatan && $pendaftaran->application->tmsDetailsRevealed())
                         <div
                             class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
-                            <strong>Catatan petugas:</strong> {{ $pendaftaran->application->catatan }}
+                            <strong>Catatan petugas:</strong>
+                            <p class="mt-1 whitespace-pre-line">{{ $pendaftaran->application->catatan }}</p>
                         </div>
                     @endif
                     @if (in_array($pendaftaran->status, ['revision'], true))

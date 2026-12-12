@@ -347,6 +347,34 @@ class SelectionPublicationTest extends TestCase
         $this->assertSame(ApplicationStatus::DITOLAK, $rejected->fresh()->status);
     }
 
+    public function test_rejection_reason_is_copied_to_the_application_during_publication(): void
+    {
+        config(['kartu_hebat.quotas.AKADEMIK' => 2]);
+        $operator = $this->kabupatenOperator();
+
+        $accepted = $this->candidateInSelection($operator, score: 90.0, rank: 1);
+        $accepted->selection->update([
+            'manual_decision' => 'DITERIMA',
+            'notes' => 'Catatan internal penerima.',
+        ]);
+
+        $rejected = $this->candidateInSelection($operator, score: 80.0, rank: 2);
+        $rejected->selection->update([
+            'manual_decision' => 'DITOLAK',
+            'notes' => 'Tidak memenuhi syarat kuota penerima.',
+        ]);
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.publish'), [
+                'sk_file' => UploadedFile::fake()->create('sk-penolakan.pdf', 200, 'application/pdf'),
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('Tidak memenuhi syarat kuota penerima.', $rejected->fresh()->catatan);
+        $this->assertNull($accepted->fresh()->catatan);
+    }
+
     public function test_unrecognized_internal_decisions_are_rejected_instead_of_silently_rejected_status(): void
     {
         $operator = $this->kabupatenOperator();

@@ -122,6 +122,12 @@ class SelectionWorkflowService
                 $notes = null;
             }
 
+            if ($decision === ApplicationStatus::DITOLAK && $notes === null) {
+                throw ValidationException::withMessages([
+                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Kolom catatan_internal wajib diisi untuk keputusan DITOLAK agar mahasiswa mengetahui alasan penolakan.",
+                ]);
+            }
+
             $typeKey = $application->application_type?->value ?? 'UNKNOWN';
             if ($decision === ApplicationStatus::DITERIMA) {
                 $acceptedCounts[$typeKey] = ($acceptedCounts[$typeKey] ?? 0) + 1;

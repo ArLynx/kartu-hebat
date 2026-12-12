@@ -118,6 +118,24 @@ class SelectionWorkflowTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_import_excel_requires_internal_note_for_rejected_candidates(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 80.0, rank: 1);
+
+        $csvContent = "nomor_pengajuan,keputusan,catatan_internal\n"
+            ."{$candidate->nomor_pengajuan},DITOLAK,\n";
+
+        $excelFile = UploadedFile::fake()->createWithContent('acc-pimpinan.csv', $csvContent);
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.import'), ['excel_file' => $excelFile])
+            ->assertRedirect()
+            ->assertSessionHasErrors('excel_file');
+
+        $this->assertNull($candidate->fresh()->selection->manual_decision);
+    }
+
     public function test_import_excel_fails_when_quota_is_exceeded(): void
     {
         config(['kartu_hebat.quotas.AKADEMIK' => 1]);
