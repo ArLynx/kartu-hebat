@@ -7,6 +7,8 @@ use App\Enums\ApplicationType;
 use App\Enums\KategoriPrestasi;
 use App\Models\Application;
 use App\Services\Scoring\NonAcademicTierResolver;
+use App\Services\SelectionDecisionPlanner;
+use App\Services\SelectionQuotaResolver;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
@@ -25,6 +27,11 @@ class CandidatesExport implements FromCollection, ShouldAutoSize, WithColumnForm
 {
     /** @var array<int, string>|null */
     private ?array $textColumns = null;
+
+    /**
+     * @var array<string, array<int, ApplicationStatus>>
+     */
+    private array $plannedDecisions = [];
 
     public function __construct(
         private readonly int $kabupatenId,
@@ -204,11 +211,50 @@ class CandidatesExport implements FromCollection, ShouldAutoSize, WithColumnForm
             return $manualDecision->value;
         }
 
-        $rank = $application->selection?->rank;
-        $quota = $application->application_type?->quota() ?? 0;
+        $type = $application->application_type;
 
-        return ($rank !== null && $rank <= $quota)
-            ? ApplicationStatus::DITERIMA->value
-            : ApplicationStatus::DITOLAK->value;
+        if (! $type) {
+            return ApplicationStatus::DITOLAK->value;
+        }
+
+        $plannedDecisions = $this->plannedDecisionsFor($type);
+
+        return ($plannedDecisions[$application->id] ?? ApplicationStatus::DITOLAK)->value;
+    }
+
+    /**
+     * The export must reflect the same cross-jalur quota calculation used by
+     * publication, even when the sheet itself is filtered to one jalur.
+     *
+     * @return array<int, ApplicationStatus>
+     */
+    private function plannedDecisionsFor(ApplicationType $type): array
+    {
+        if (isset($this->plannedDecisions[$type->value])) {
+            return $this->plannedDecisions[$type->value];
+        }
+
+        $period = (string) config('kartu_hebat.current_period');
+
+        $applications = Application::query()
+            ->with([
+                'mahasiswa.profile',
+                'selection',
+                'pendaftaran.pendidikan',
+                'pendaftaran.prestasis',
+                'agencyVerifications',
+            ])
+            ->where('periode', $period)
+            ->where('application_type', $type->value)
+            ->whereHas('mahasiswa.profile.village', fn ($query) => $query->where('kabupaten_id', $this->kabupatenId))
+            ->whereIn('status', [
+                ApplicationStatus::SELEKSI_KABUPATEN->value,
+                ApplicationStatus::DITERIMA->value,
+                ApplicationStatus::DITOLAK->value,
+            ])
+            ->get();
+
+        return $this->plannedDecisions[$type->value] = app(SelectionDecisionPlanner::class)
+            ->plan($applications, $type, app(SelectionQuotaResolver::class)->forType($type, $period));
     }
 }

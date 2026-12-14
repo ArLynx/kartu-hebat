@@ -162,7 +162,7 @@ class BeasiswaMasterSeeder extends Seeder
                     'application_type' => $categoryDefinition['application_type'],
                     'nama' => $categoryDefinition['nama'],
                     'deskripsi' => $categoryDefinition['deskripsi'],
-                    'kuota' => $categoryDefinition['application_type']->quota(),
+                    'kuota' => $categoryDefinition['application_type']->defaultQuota(),
                     'aktif' => true,
                     'urutan' => $categoryDefinition['urutan'],
                     'icon' => match ($categoryDefinition['application_type']) {

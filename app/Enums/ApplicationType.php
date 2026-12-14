@@ -34,7 +34,7 @@ enum ApplicationType: string
         };
     }
 
-    public function quota(): int
+    public function defaultQuota(): int
     {
         return (int) config('kartu_hebat.quotas.'.$this->value, 0);
     }

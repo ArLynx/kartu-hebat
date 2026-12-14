@@ -26,6 +26,8 @@ class SelectionWorkflowService
 {
     public function __construct(
         private readonly SelectionScoringService $scoring,
+        private readonly SelectionDecisionPlanner $planner,
+        private readonly SelectionQuotaResolver $quotaResolver,
     ) {}
 
     public function exportCandidates(
@@ -84,7 +86,6 @@ class SelectionWorkflowService
             ->keyBy('nomor_pengajuan');
 
         $decisions = [];
-        $acceptedCounts = [];
 
         foreach ($rows as $index => $row) {
             $rowArray = $row instanceof Collection ? $row->toArray() : (array) $row;
@@ -128,11 +129,6 @@ class SelectionWorkflowService
                 ]);
             }
 
-            $typeKey = $application->application_type?->value ?? 'UNKNOWN';
-            if ($decision === ApplicationStatus::DITERIMA) {
-                $acceptedCounts[$typeKey] = ($acceptedCounts[$typeKey] ?? 0) + 1;
-            }
-
             $decisions[$application->id] = [
                 'application' => $application,
                 'decision' => $decision,
@@ -146,18 +142,38 @@ class SelectionWorkflowService
             ]);
         }
 
-        // Validasi kuota per jalur
+        $acceptedCounts = collect($decisions)
+            ->filter(fn (array $item): bool => $item['decision'] === ApplicationStatus::DITERIMA)
+            ->countBy(fn (array $item): string => $item['application']->application_type?->value ?? 'UNKNOWN')
+            ->all();
+
+        // Validasi kuota per jenis, termasuk keputusan yang sudah tersimpan
         foreach ($acceptedCounts as $typeValue => $count) {
             $track = ApplicationType::tryFrom($typeValue);
-            $quota = $track?->quota() ?? 0;
-            if ($track && $count > $quota) {
+            if (! $track) {
+                continue;
+            }
+
+            $quota = $this->quotaResolver->forType($track, $period);
+            $existingAccepted = Selection::query()
+                ->whereHas('application', fn ($query) => $query
+                    ->visibleTo($operator)
+                    ->where('periode', $period)
+                    ->where('application_type', $track->value)
+                    ->whereNotIn('id', array_keys($decisions)))
+                ->whereManualDecision(ApplicationStatus::DITERIMA)
+                ->count();
+
+            $totalAccepted = $existingAccepted + $count;
+
+            if ($totalAccepted > $quota) {
                 throw ValidationException::withMessages([
-                    'excel_file' => "Jumlah keputusan DITERIMA untuk jalur {$track->label()} ({$count} orang) melebihi kuota maksimal ({$quota} orang).",
+                    'excel_file' => "Jumlah keputusan DITERIMA untuk jalur {$track->label()} ({$totalAccepted} orang termasuk keputusan yang sudah tersimpan) melebihi kuota maksimal ({$quota} orang).",
                 ]);
             }
         }
 
-        DB::transaction(function () use ($operator, $decisions): void {
+        DB::transaction(function () use ($operator, $decisions, $period): void {
             $now = now();
             foreach ($decisions as $item) {
                 /** @var Application $application */
@@ -192,7 +208,7 @@ class SelectionWorkflowService
                 ]);
             }
 
-            $this->scoring->recalculateRanking($operator->kabupaten_id);
+            $this->scoring->recalculateRanking($operator->kabupaten_id, $period);
         });
 
         return count($decisions);
@@ -221,7 +237,14 @@ class SelectionWorkflowService
                 ApplicationStatus::DITERIMA->value,
                 ApplicationStatus::DITOLAK->value,
             ])
-            ->with(['mahasiswa.profile', 'selection', 'sanggahan'])
+            ->with([
+                'mahasiswa.profile',
+                'selection',
+                'sanggahan',
+                'pendaftaran.pendidikan',
+                'pendaftaran.prestasis',
+                'agencyVerifications',
+            ])
             ->get();
 
         if ($applications->isEmpty()) {
@@ -235,29 +258,24 @@ class SelectionWorkflowService
         foreach (ApplicationType::cases() as $track) {
             $trackApps = $applications
                 ->filter(fn (Application $app): bool => $app->application_type === $track || $app->application_type?->value === $track->value)
-                ->sortBy(fn (Application $app): int => $app->selection?->rank ?? PHP_INT_MAX)
                 ->values();
 
-            $quota = $track->quota();
-
-            foreach ($trackApps as $index => $app) {
-                $decision = $app->selection?->manualDecisionStatus();
-
-                if ($decision === null && filled($app->selection?->manual_decision)) {
+            $trackApps->each(function (Application $application): void {
+                if ($application->selection?->manualDecisionStatus() === null && filled($application->selection?->manual_decision)) {
                     throw ValidationException::withMessages([
-                        'publication' => 'Keputusan internal kandidat '.$app->nomor_pengajuan.' tidak dikenali: '.$app->selection->manual_decision.'.',
+                        'publication' => 'Keputusan internal kandidat '.$application->nomor_pengajuan.' tidak dikenali: '.$application->selection->manual_decision.'.',
                     ]);
                 }
+            });
 
-                if ($decision === null) {
-                    $rank = $app->selection?->rank ?? ($index + 1);
-                    $decision = ($rank <= $quota) ? ApplicationStatus::DITERIMA : ApplicationStatus::DITOLAK;
-                }
+            $quota = $this->quotaResolver->forType($track, $period);
+            $plannedDecisions = $this->planner->plan($trackApps, $track, $quota);
 
-                $decisions[$app->id] = [
-                    'application' => $app,
-                    'decision' => $decision,
-                    'notes' => $app->selection?->notes,
+            foreach ($trackApps as $application) {
+                $decisions[$application->id] = [
+                    'application' => $application,
+                    'decision' => $plannedDecisions[$application->id],
+                    'notes' => $application->selection?->notes,
                 ];
             }
         }
@@ -476,7 +494,7 @@ class SelectionWorkflowService
             ->lockForUpdate()
             ->count();
 
-        return $acceptedCount < $application->application_type->quota();
+        return $acceptedCount < $this->quotaResolver->forType($application->application_type, $application->periode);
     }
 
     public function recalculateRanking(

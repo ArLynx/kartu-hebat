@@ -11,6 +11,7 @@ use App\Models\Application;
 use App\Models\JalurBeasiswa;
 use App\Models\Periode;
 use App\Models\Selection;
+use App\Services\SelectionQuotaResolver;
 use App\Services\SelectionWorkflowService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -25,6 +26,7 @@ class SelectionController extends Controller
 {
     public function __construct(
         private readonly SelectionWorkflowService $workflow,
+        private readonly SelectionQuotaResolver $quotaResolver,
     ) {}
 
     public function index(Request $request): View
@@ -273,7 +275,7 @@ class SelectionController extends Controller
                 ? (float) ($jalurUktTotals[$selectedJalurId] ?? 0)
                 : (float) ($typeUktTotals[$selectedType->value] ?? 0),
             'totalCurrentTypeCount' => (int) ($typeCounts[$selectedType->value] ?? 0),
-            'quota' => $selectedType->quota(),
+            'quota' => $this->quotaResolver->forType($selectedType, $selectedPeriode),
             'jalurBeasiswas' => $jalurBeasiswas,
             'acceptedCount' => (clone $countySelections)
                 ->where(function ($q) {

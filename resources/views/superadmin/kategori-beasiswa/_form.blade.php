@@ -49,6 +49,7 @@
     <div>
         <label for="kuota" class="form-label">Kuota <span class="text-red-500">*</span></label>
         <input id="kuota" name="kuota" type="number" min="0" max="1000000" class="form-input" value="{{ old('kuota', $category->kuota ?? 0) }}" required>
+        <p class="mt-1 text-xs text-slate-500">Dipakai sebagai batas penerima saat publikasi hasil seleksi. Beberapa kategori dengan jenis yang sama pada periode ini akan dijumlahkan kuotanya.</p>
         @error('kuota')<p class="mt-1 text-sm text-red-600">{{ $message }}</p>@enderror
     </div>
 
