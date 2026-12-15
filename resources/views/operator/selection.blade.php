@@ -73,7 +73,7 @@
                         <label class="block text-xs font-bold uppercase tracking-wider text-slate-700">
                             Berkas Excel ACC Pimpinan (.xlsx, .xls, .csv) <span class="text-red-500">*</span>
                         </label>
-                        <p class="text-xs text-slate-500 mb-1">Unggah file Excel yang telah diperiksa status kelulusannya (DITERIMA / DITOLAK).</p>
+                        <p class="text-xs text-slate-500 mb-1">Unggah file Excel yang telah diperiksa status kelulusannya (DITERIMA / DITOLAK). Nilai pada kolom <b>UKT</b> juga akan memperbarui besaran UKT kandidat (bilangan bulat rupiah); kolom keputusan boleh dikosongkan jika hanya mengoreksi UKT.</p>
                         <input type="file" name="excel_file" accept=".xlsx,.xls,.csv" required class="form-input !py-1.5 text-sm file:mr-3 file:rounded file:border-0 file:bg-blue-600 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-700">
                     </div>
 
@@ -365,6 +365,7 @@
                     <th>Peringkat</th>
                     <th>Kandidat</th>
                     <th>Dasar Penilaian</th>
+                    <th>UKT</th>
                     <th>Wilayah</th>
                     <th>Skor</th>
                     <th>Status</th>
@@ -451,6 +452,14 @@
                             @endif
                         </td>
                         <td>
+                            @php
+                                $nominalUkt = $application->pendaftaran?->pendidikan?->nominal_ukt;
+                            @endphp
+                            <p class="font-semibold text-slate-900">
+                                {{ $nominalUkt !== null ? 'Rp '.number_format((float) $nominalUkt, 0, ',', '.') : '-' }}
+                            </p>
+                        </td>
+                        <td>
                             <p>{{ $profile?->village?->display_name }}</p>
                             <p class="mt-1 text-xs text-slate-500">{{ $profile?->village?->kecamatan?->name }}</p>
                         </td>
@@ -530,7 +539,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="py-14 text-center text-slate-500">Belum ada kandidat jalur {{ $selectedType->label() }}@if($selectedJalurId) ({{ $jalurBeasiswas->firstWhere('id', $selectedJalurId)?->nama }})@endif yang siap diseleksi.</td></tr>
+                    <tr><td colspan="8" class="py-14 text-center text-slate-500">Belum ada kandidat jalur {{ $selectedType->label() }}@if($selectedJalurId) ({{ $jalurBeasiswas->firstWhere('id', $selectedJalurId)?->nama }})@endif yang siap diseleksi.</td></tr>
                 @endforelse
             </tbody>
         </table>

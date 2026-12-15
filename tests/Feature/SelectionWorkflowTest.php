@@ -7,7 +7,11 @@ use App\Enums\ApplicationType;
 use App\Enums\UserRole;
 use App\Models\Announcement;
 use App\Models\Application;
+use App\Models\KategoriBeasiswa;
 use App\Models\MahasiswaProfile;
+use App\Models\Pendaftaran;
+use App\Models\Pendidikan;
+use App\Models\Periode;
 use App\Models\Selection;
 use App\Models\User;
 use App\Models\Village;
@@ -199,6 +203,148 @@ class SelectionWorkflowTest extends TestCase
 
         Notification::assertSentTo($first->mahasiswa, ApplicationStatusChanged::class);
         Notification::assertSentTo($second->mahasiswa, ApplicationStatusChanged::class);
+    }
+
+    public function test_import_excel_updates_ukt_and_supports_ukt_only_rows(): void
+    {
+        config(['kartu_hebat.quotas.AKADEMIK' => 2]);
+        $operator = $this->kabupatenOperator();
+
+        $first = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 90.0, rank: 1);
+        $second = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 80.0, rank: 2);
+        $this->attachPendidikan($first, 5000000);
+        $this->attachPendidikan($second, 5000000);
+
+        $csvContent = "nomor_pengajuan,keputusan,catatan_internal,ukt\n"
+            ."{$first->nomor_pengajuan},DITERIMA,ACC Pimpinan,\"Rp 3.500.000\"\n"
+            ."{$second->nomor_pengajuan},,,2700000\n";
+
+        $excelFile = UploadedFile::fake()->createWithContent('acc-pimpinan.csv', $csvContent);
+
+        $response = $this->actingAs($operator)
+            ->post(route('operator.selection.import'), ['excel_file' => $excelFile]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $this->assertSame('DITERIMA', $first->fresh()->selection->manual_decision);
+        $this->assertEquals(3500000, (float) $first->fresh()->pendaftaran->pendidikan->nominal_ukt);
+        $this->assertNull($second->fresh()->selection->manual_decision);
+        $this->assertEquals(2700000, (float) $second->fresh()->pendaftaran->pendidikan->nominal_ukt);
+
+        $this->assertDatabaseHas('verification_logs', [
+            'application_id' => $first->id,
+            'action' => 'selection_ukt_adjusted',
+        ]);
+        $this->assertDatabaseHas('verification_logs', [
+            'application_id' => $second->id,
+            'action' => 'selection_ukt_adjusted',
+        ]);
+    }
+
+    public function test_import_excel_without_ukt_column_keeps_existing_ukt(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 80.0, rank: 1);
+        $this->attachPendidikan($candidate, 5000000);
+
+        $csvContent = "nomor_pengajuan,keputusan,catatan_internal\n"
+            ."{$candidate->nomor_pengajuan},DITERIMA,ACC Pimpinan\n";
+
+        $excelFile = UploadedFile::fake()->createWithContent('acc-pimpinan.csv', $csvContent);
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.import'), ['excel_file' => $excelFile])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame('DITERIMA', $candidate->fresh()->selection->manual_decision);
+        $this->assertEquals(5000000, (float) $candidate->fresh()->pendaftaran->pendidikan->nominal_ukt);
+    }
+
+    public function test_import_excel_rejects_invalid_or_decimal_ukt(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 80.0, rank: 1);
+        $this->attachPendidikan($candidate, 5000000);
+
+        foreach (['3500000.5', 'abc', '-100'] as $invalidUkt) {
+            $csvContent = "nomor_pengajuan,keputusan,catatan_internal,ukt\n"
+                ."{$candidate->nomor_pengajuan},DITERIMA,,{$invalidUkt}\n";
+
+            $excelFile = UploadedFile::fake()->createWithContent('acc-pimpinan.csv', $csvContent);
+
+            $this->actingAs($operator)
+                ->post(route('operator.selection.import'), ['excel_file' => $excelFile])
+                ->assertRedirect()
+                ->assertSessionHasErrors('excel_file');
+        }
+
+        $this->assertNull($candidate->fresh()->selection->manual_decision);
+        $this->assertEquals(5000000, (float) $candidate->fresh()->pendaftaran->pendidikan->nominal_ukt);
+    }
+
+    public function test_import_excel_rejects_ukt_adjustment_for_published_selection(): void
+    {
+        $operator = $this->kabupatenOperator();
+        $candidate = $this->candidateInSelection($operator, ApplicationType::AKADEMIK, 80.0, rank: 1);
+        $this->attachPendidikan($candidate, 5000000);
+        $candidate->selection->update(['published_at' => now()]);
+
+        $csvContent = "nomor_pengajuan,keputusan,catatan_internal,ukt\n"
+            ."{$candidate->nomor_pengajuan},,,3500000\n";
+
+        $excelFile = UploadedFile::fake()->createWithContent('acc-pimpinan.csv', $csvContent);
+
+        $this->actingAs($operator)
+            ->post(route('operator.selection.import'), ['excel_file' => $excelFile])
+            ->assertRedirect()
+            ->assertSessionHasErrors('excel_file');
+
+        $this->assertEquals(5000000, (float) $candidate->fresh()->pendaftaran->pendidikan->nominal_ukt);
+    }
+
+    private function attachPendidikan(Application $application, ?int $nominalUkt): Pendidikan
+    {
+        $periode = Periode::query()->firstOrCreate(
+            ['nama' => (string) config('kartu_hebat.current_period')],
+            [
+                'tahun' => 2026,
+                'tanggal_mulai' => '2026-01-01',
+                'tanggal_selesai' => '2026-12-31',
+                'status' => 'aktif',
+            ],
+        );
+
+        $kategori = KategoriBeasiswa::query()->firstOrCreate(
+            [
+                'periode_id' => $periode->id,
+                'kode' => 'AKADEMIK-IMPORT-TEST',
+            ],
+            [
+                'nama' => 'Akademik Import Test',
+                'application_type' => $application->application_type ?? ApplicationType::AKADEMIK,
+                'kuota' => 10,
+                'aktif' => true,
+                'urutan' => 1,
+            ],
+        );
+
+        $pendaftaran = Pendaftaran::query()->create([
+            'user_id' => $application->mahasiswa_id,
+            'periode_id' => $periode->id,
+            'kategori_beasiswa_id' => $kategori->id,
+            'nomor_pendaftaran' => 'REG-'.$application->nomor_pengajuan,
+            'status' => 'approved',
+        ]);
+
+        $application->update(['pendaftaran_id' => $pendaftaran->id]);
+
+        return Pendidikan::query()->create([
+            'pendaftaran_id' => $pendaftaran->id,
+            'nim' => 'NIM-'.$application->nomor_pengajuan,
+            'nominal_ukt' => $nominalUkt,
+        ]);
     }
 
     private function kabupatenOperator(): User

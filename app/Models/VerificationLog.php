@@ -41,6 +41,7 @@ class VerificationLog extends Model
             'agency_verification_MS' => 'Penilaian dinas MS',
             'agency_verification_TMS' => 'Penilaian dinas TMS',
             'selection_decision_recorded' => 'Keputusan seleksi disimpan',
+            'selection_ukt_adjusted' => 'Besaran UKT disesuaikan',
             'selection_result_published' => 'Hasil seleksi dipublikasikan',
             default => str($this->action)->replace('_', ' ')->title()->toString(),
         };

@@ -81,11 +81,11 @@ class SelectionWorkflowService
                 ApplicationStatus::DITERIMA->value,
                 ApplicationStatus::DITOLAK->value,
             ])
-            ->with(['mahasiswa.profile', 'selection'])
+            ->with(['mahasiswa.profile', 'selection', 'pendaftaran.pendidikan'])
             ->get()
             ->keyBy('nomor_pengajuan');
 
-        $decisions = [];
+        $entries = [];
 
         foreach ($rows as $index => $row) {
             $rowArray = $row instanceof Collection ? $row->toArray() : (array) $row;
@@ -105,18 +105,22 @@ class SelectionWorkflowService
 
             if ($application->selection?->published_at) {
                 throw ValidationException::withMessages([
-                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Hasil seleksi sudah pernah dipublikasikan dan tidak dapat diubah.",
+                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Hasil seleksi sudah pernah dipublikasikan dan tidak dapat diubah (termasuk besaran UKT).",
                 ]);
             }
 
             $rawDecision = strtoupper(trim((string) ($rowArray['keputusan'] ?? $rowArray['status'] ?? '')));
-            $decision = match ($rawDecision) {
-                'DITERIMA', 'TERIMA', 'LOLOS', 'LULUS' => ApplicationStatus::DITERIMA,
-                'DITOLAK', 'TOLAK', 'TIDAK LOLOS', 'TIDAK LULUS' => ApplicationStatus::DITOLAK,
-                default => throw ValidationException::withMessages([
-                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Nilai keputusan '{$rawDecision}' tidak valid. Gunakan 'DITERIMA' atau 'DITOLAK'.",
-                ]),
-            };
+            $decision = null;
+
+            if ($rawDecision !== '') {
+                $decision = match ($rawDecision) {
+                    'DITERIMA', 'TERIMA', 'LOLOS', 'LULUS' => ApplicationStatus::DITERIMA,
+                    'DITOLAK', 'TOLAK', 'TIDAK LOLOS', 'TIDAK LULUS' => ApplicationStatus::DITOLAK,
+                    default => throw ValidationException::withMessages([
+                        'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Nilai keputusan '{$rawDecision}' tidak valid. Gunakan 'DITERIMA' atau 'DITOLAK'.",
+                    ]),
+                };
+            }
 
             $notes = isset($rowArray['catatan_internal']) ? trim((string) $rowArray['catatan_internal']) : null;
             if ($notes === '') {
@@ -129,23 +133,44 @@ class SelectionWorkflowService
                 ]);
             }
 
-            $decisions[$application->id] = [
+            $rawUkt = $rowArray['ukt'] ?? $rowArray['nominal_ukt'] ?? $rowArray['besaran_ukt'] ?? null;
+            $ukt = $this->parseImportedUkt($rawUkt, $rowNum, $appNumber);
+
+            if ($decision === null && $ukt === null) {
+                throw ValidationException::withMessages([
+                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Kolom keputusan wajib diisi, atau isi kolom UKT untuk koreksi UKT saja.",
+                ]);
+            }
+
+            if ($ukt !== null && ! $application->pendaftaran?->pendidikan) {
+                throw ValidationException::withMessages([
+                    'excel_file' => "Baris ke-{$rowNum} (Nomor {$appNumber}): Data pendidikan mahasiswa tidak ditemukan sehingga UKT tidak dapat diperbarui.",
+                ]);
+            }
+
+            $entries[$application->id] = [
                 'application' => $application,
                 'decision' => $decision,
                 'notes' => $notes,
+                'ukt' => $ukt,
             ];
         }
 
-        if ($decisions === []) {
+        if ($entries === []) {
             throw ValidationException::withMessages([
                 'excel_file' => 'Tidak ada nomor pengajuan valid yang dapat diproses dari berkas Excel.',
             ]);
         }
 
-        $acceptedCounts = collect($decisions)
+        $decisionEntries = collect($entries)
+            ->filter(fn (array $item): bool => $item['decision'] !== null);
+
+        $acceptedCounts = $decisionEntries
             ->filter(fn (array $item): bool => $item['decision'] === ApplicationStatus::DITERIMA)
             ->countBy(fn (array $item): string => $item['application']->application_type?->value ?? 'UNKNOWN')
             ->all();
+
+        $decisionApplicationIds = $decisionEntries->keys()->all();
 
         // Validasi kuota per jenis, termasuk keputusan yang sudah tersimpan
         foreach ($acceptedCounts as $typeValue => $count) {
@@ -160,7 +185,7 @@ class SelectionWorkflowService
                     ->visibleTo($operator)
                     ->where('periode', $period)
                     ->where('application_type', $track->value)
-                    ->whereNotIn('id', array_keys($decisions)))
+                    ->whereNotIn('id', $decisionApplicationIds))
                 ->whereManualDecision(ApplicationStatus::DITERIMA)
                 ->count();
 
@@ -173,45 +198,124 @@ class SelectionWorkflowService
             }
         }
 
-        DB::transaction(function () use ($operator, $decisions, $period): void {
+        DB::transaction(function () use ($operator, $entries, $period): void {
             $now = now();
-            foreach ($decisions as $item) {
+            $hasDecisionUpdates = false;
+
+            foreach ($entries as $item) {
                 /** @var Application $application */
                 $application = $item['application'];
-                /** @var ApplicationStatus $target */
+                /** @var ApplicationStatus|null $target */
                 $target = $item['decision'];
                 $notes = $item['notes'];
+                $newUkt = $item['ukt'];
 
-                Selection::query()->updateOrCreate(
-                    ['application_id' => $application->id],
-                    [
-                        'manual_decision' => $target->value,
+                if ($target !== null) {
+                    $hasDecisionUpdates = true;
+
+                    Selection::query()->updateOrCreate(
+                        ['application_id' => $application->id],
+                        [
+                            'manual_decision' => $target->value,
+                            'notes' => $notes,
+                            'decided_by' => $operator->id,
+                            'decided_at' => $now,
+                        ],
+                    );
+
+                    VerificationLog::query()->create([
+                        'application_id' => $application->id,
+                        'actor_id' => $operator->id,
+                        'from_status' => $application->status->value,
+                        'to_status' => $application->status->value,
+                        'action' => 'selection_decision_recorded',
                         'notes' => $notes,
-                        'decided_by' => $operator->id,
-                        'decided_at' => $now,
-                    ],
-                );
+                        'metadata' => [
+                            'manual_decision' => $target->value,
+                            'source' => 'excel_import',
+                            'application_type' => $application->application_type?->value,
+                        ],
+                        'created_at' => $now,
+                    ]);
+                }
 
-                VerificationLog::query()->create([
-                    'application_id' => $application->id,
-                    'actor_id' => $operator->id,
-                    'from_status' => $application->status->value,
-                    'to_status' => $application->status->value,
-                    'action' => 'selection_decision_recorded',
-                    'notes' => $notes,
-                    'metadata' => [
-                        'manual_decision' => $target->value,
-                        'source' => 'excel_import',
-                        'application_type' => $application->application_type?->value,
-                    ],
-                    'created_at' => $now,
-                ]);
+                if ($newUkt !== null) {
+                    $pendidikan = $application->pendaftaran?->pendidikan;
+                    $oldUkt = $pendidikan?->nominal_ukt !== null
+                        ? (int) round((float) $pendidikan->nominal_ukt)
+                        : null;
+
+                    if ($pendidikan !== null && $oldUkt !== $newUkt) {
+                        $pendidikan->update(['nominal_ukt' => $newUkt]);
+
+                        VerificationLog::query()->create([
+                            'application_id' => $application->id,
+                            'actor_id' => $operator->id,
+                            'from_status' => $application->status->value,
+                            'to_status' => $application->status->value,
+                            'action' => 'selection_ukt_adjusted',
+                            'notes' => 'UKT disesuaikan melalui impor Excel: '
+                                .($oldUkt !== null ? 'Rp '.number_format($oldUkt, 0, ',', '.') : '-')
+                                .' menjadi Rp '.number_format($newUkt, 0, ',', '.'),
+                            'metadata' => [
+                                'source' => 'excel_import',
+                                'old_ukt' => $oldUkt,
+                                'new_ukt' => $newUkt,
+                            ],
+                            'created_at' => $now,
+                        ]);
+                    }
+                }
             }
 
-            $this->scoring->recalculateRanking($operator->kabupaten_id, $period);
+            if ($hasDecisionUpdates) {
+                $this->scoring->recalculateRanking($operator->kabupaten_id, $period);
+            }
         });
 
-        return count($decisions);
+        return count($entries);
+    }
+
+    private function parseImportedUkt(mixed $value, int $rowNum, string $appNumber): ?int
+    {
+        $invalidMessage = "Baris ke-{$rowNum} (Nomor {$appNumber}): Nilai UKT tidak valid. Gunakan bilangan bulat rupiah tanpa desimal, misalnya 3500000.";
+
+        if ($value === null) {
+            return null;
+        }
+
+        if (is_int($value)) {
+            $parsed = $value;
+        } elseif (is_float($value)) {
+            if (! is_finite($value) || floor($value) !== $value) {
+                throw ValidationException::withMessages(['excel_file' => $invalidMessage]);
+            }
+
+            $parsed = (int) $value;
+        } else {
+            $text = trim((string) $value);
+
+            if ($text === '' || $text === '-' || $text === '—') {
+                return null;
+            }
+
+            $text = preg_replace('/^rp\.?\s*/i', '', $text) ?? $text;
+            $text = preg_replace('/\s+/', '', $text) ?? $text;
+
+            if (preg_match('/^\d+$/', $text) === 1) {
+                $parsed = (int) $text;
+            } elseif (preg_match('/^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/', $text, $matches) === 1) {
+                $parsed = (int) str_replace($matches[1], '', $text);
+            } else {
+                throw ValidationException::withMessages(['excel_file' => $invalidMessage]);
+            }
+        }
+
+        if ($parsed < 0 || $parsed > 9999999999999) {
+            throw ValidationException::withMessages(['excel_file' => $invalidMessage]);
+        }
+
+        return $parsed;
     }
 
     public function publishDecisions(

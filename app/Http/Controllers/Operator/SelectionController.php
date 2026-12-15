@@ -352,7 +352,7 @@ class SelectionController extends Controller
             $request->file('excel_file'),
         );
 
-        return back()->with('success', "Keputusan ACC dari {$count} data kandidat berhasil diimpor ke sistem internal. Silakan periksa kembali status di tabel sebelum melakukan publikasi resmi.");
+        return back()->with('success', "Keputusan ACC dan/atau koreksi UKT dari {$count} data kandidat berhasil diimpor ke sistem internal. Silakan periksa kembali status di tabel sebelum melakukan publikasi resmi.");
     }
 
     public function store(SelectionRequest $request, Application $application): RedirectResponse
