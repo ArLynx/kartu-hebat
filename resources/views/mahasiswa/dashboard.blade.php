@@ -50,15 +50,32 @@
                             $hasPendingLpj = isset($riwayatPendaftarans) && $riwayatPendaftarans->contains(function ($r) {
                                 return $r->laporanPertanggungjawaban && $r->laporanPertanggungjawaban->status === 'menunggu_verifikasi';
                             });
+                            $isLpjPastDeadline = ($activeBlacklist?->pendaftaran?->periode?->isLpjPastDeadline() ?? false)
+                                || (isset($riwayatPendaftarans) && $riwayatPendaftarans->contains(function ($r) {
+                                    return $r->periode?->isLpjPastDeadline()
+                                        && (! $r->laporanPertanggungjawaban || $r->laporanPertanggungjawaban->status !== 'disetujui');
+                                }));
                         @endphp
-                        @if($hasPendingLpj)
-                            <p class="mt-2 text-xs font-semibold text-rose-950">
-                                Anda telah mengunggah berkas LPJ susulan. Mohon segera melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> untuk proses verifikasi dan pembukaan blokir akun Anda.
-                            </p>
+                        @if($isLpjPastDeadline)
+                            @if($hasPendingLpj)
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Anda telah mengunggah berkas LPJ susulan. Mohon segera melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.
+                                </p>
+                            @else
+                                <p class="mt-2 text-xs text-rose-900">
+                                    Silakan perbaiki dan kumpulkan bukti pembayaran UKT yang sah di menu LPJ Beasiswa. Setelah berhasil mengunggah, silakan melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> agar hak pendaftaran Anda dipulihkan.
+                                </p>
+                            @endif
                         @else
-                            <p class="mt-2 text-xs text-rose-900">
-                                Silakan perbaiki dan kumpulkan bukti pembayaran UKT yang sah di menu LPJ Beasiswa. Setelah berhasil mengunggah, silakan melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> agar hak pendaftaran Anda dipulihkan.
-                            </p>
+                            @if($hasPendingLpj)
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Berkas perbaikan LPJ Anda telah terkirim ke sistem dan sedang menunggu pemeriksaan ulang oleh Admin.
+                                </p>
+                            @else
+                                <p class="mt-2 text-xs text-rose-900">
+                                    Silakan unggah ulang bukti pembayaran UKT yang sesuai di menu LPJ Beasiswa agar dapat diverifikasi kembali oleh Admin.
+                                </p>
+                            @endif
                         @endif
                     </div>
                 </div>

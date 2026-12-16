@@ -25,11 +25,11 @@ class LpjController extends Controller
             ->orderByDesc('tanggal_mulai')
             ->get();
 
-        // Default menampilkan Semua Periode agar penerima periode lama yang belum selesai LPJ tetap muncul
-        $selectedPeriodeId = $request->has('periode_id')
-            ? ($request->filled('periode_id') ? $request->integer('periode_id') : null)
-            : null;
-        $selectedPeriode = $selectedPeriodeId ? $periodes->firstWhere('id', $selectedPeriodeId) : null;
+        $activePeriode = $periodes->firstWhere('status', 'aktif') ?? $periodes->first();
+        $requestedPeriodeId = $request->filled('periode_id') ? $request->integer('periode_id') : null;
+        $selectedPeriode = ($requestedPeriodeId ? $periodes->firstWhere('id', $requestedPeriodeId) : null)
+            ?? $activePeriode;
+        $selectedPeriodeId = $selectedPeriode?->id;
 
         // Auto-sinkronisasi penerima beasiswa yang lewat batas waktu LPJ namun belum disetujui
         $overdueRecipients = Pendaftaran::query()
@@ -45,6 +45,7 @@ class LpjController extends Controller
                 $q->doesntHave('laporanPertanggungjawaban')
                     ->orWhereHas('laporanPertanggungjawaban', fn ($lq) => $lq->where('status', '!=', 'disetujui'));
             })
+            ->doesntHave('blacklists')
             ->with(['dataPribadi', 'periode'])
             ->get();
 
@@ -83,15 +84,23 @@ class LpjController extends Controller
         // Total semua penerima tanpa filter jenis beasiswa
         $totalPenerimaSemuaJalur = (clone $baseQuery)->count();
 
+        $applyTypeFilter = function ($query, ApplicationType $type): void {
+            $query->where(function ($q) use ($type): void {
+                $q->whereHas('application', fn ($aq) => $aq->where('application_type', $type->value))
+                    ->orWhere(function ($fallback) use ($type): void {
+                        $fallback->doesntHave('application')
+                            ->whereHas('kategoriBeasiswa', fn ($kq) => $kq->where('application_type', $type->value));
+                    });
+            });
+        };
+
         // Hitung total penerima & sudah LPJ per ApplicationType
         $typeCounts = [];
         $typeSudahLpjCounts = [];
 
         foreach ($applicationTypes as $type) {
-            $typeQuery = (clone $baseQuery)->where(function ($q) use ($type) {
-                $q->whereHas('application', fn ($aq) => $aq->where('application_type', $type->value))
-                    ->orWhereHas('kategoriBeasiswa', fn ($kq) => $kq->where('kode', 'like', "%{$type->value}%"));
-            });
+            $typeQuery = (clone $baseQuery);
+            $applyTypeFilter($typeQuery, $type);
 
             $typeCounts[$type->value] = (clone $typeQuery)->count();
             $typeSudahLpjCounts[$type->value] = (clone $typeQuery)->whereHas('laporanPertanggungjawaban', function ($lq) {
@@ -102,17 +111,18 @@ class LpjController extends Controller
         // Query dengan filter jenis beasiswa jika dipilih
         $filteredBaseQuery = (clone $baseQuery);
         if ($selectedTypeEnum) {
-            $filteredBaseQuery->where(function ($q) use ($selectedTypeEnum) {
-                $q->whereHas('application', fn ($aq) => $aq->where('application_type', $selectedTypeEnum->value))
-                    ->orWhereHas('kategoriBeasiswa', fn ($kq) => $kq->where('kode', 'like', "%{$selectedTypeEnum->value}%"));
-            });
+            $applyTypeFilter($filteredBaseQuery, $selectedTypeEnum);
         }
 
         // Summary counts for cards
         $totalPenerima = (clone $filteredBaseQuery)->count();
-        $totalSudahLpj = (clone $filteredBaseQuery)->whereHas('laporanPertanggungjawaban', function ($lq) {
-            $lq->whereIn('status', ['menunggu_verifikasi', 'disetujui']);
+        $totalDisetujui = (clone $filteredBaseQuery)->whereHas('laporanPertanggungjawaban', function ($lq) {
+            $lq->where('status', 'disetujui');
         })->count();
+        $totalMenungguVerifikasi = (clone $filteredBaseQuery)->whereHas('laporanPertanggungjawaban', function ($lq) {
+            $lq->where('status', 'menunggu_verifikasi');
+        })->count();
+        $totalSudahLpj = $totalDisetujui + $totalMenungguVerifikasi;
         $totalBelumLpj = $totalPenerima - $totalSudahLpj;
         $totalDiblokir = (clone $filteredBaseQuery)->whereHas('blacklists', function ($bq) {
             $bq->where('aktif', true);
@@ -122,6 +132,7 @@ class LpjController extends Controller
             'user',
             'periode',
             'kategoriBeasiswa',
+            'jalurBeasiswa',
             'dataPribadi',
             'pendidikan',
             'application',
@@ -155,8 +166,23 @@ class LpjController extends Controller
         }
 
         if ($statusBlacklist = $request->string('status_blacklist')->trim()->toString()) {
-            if ($statusBlacklist === 'diblokir') {
+            if (in_array($statusBlacklist, ['diblokir', 'perlu_penyelesaian'], true)) {
                 $query->whereHas('blacklists', fn ($bq) => $bq->where('aktif', true));
+            } elseif ($statusBlacklist === 'selesai') {
+                $query->whereDoesntHave('blacklists', fn ($bq) => $bq->where('aktif', true))
+                    ->whereHas('laporanPertanggungjawaban', fn ($lq) => $lq->where('status', 'disetujui'));
+            } elseif ($statusBlacklist === 'menunggu_verifikasi') {
+                $query->whereDoesntHave('blacklists', fn ($bq) => $bq->where('aktif', true))
+                    ->whereHas('laporanPertanggungjawaban', fn ($lq) => $lq->where('status', 'menunggu_verifikasi'));
+            } elseif ($statusBlacklist === 'perlu_perbaikan') {
+                $query->whereDoesntHave('blacklists', fn ($bq) => $bq->where('aktif', true))
+                    ->whereHas('laporanPertanggungjawaban', fn ($lq) => $lq->where('status', 'ditolak'));
+            } elseif ($statusBlacklist === 'belum_upload') {
+                $query->whereDoesntHave('blacklists', fn ($bq) => $bq->where('aktif', true))
+                    ->where(function ($q) {
+                        $q->doesntHave('laporanPertanggungjawaban')
+                            ->orWhereHas('laporanPertanggungjawaban', fn ($lq) => $lq->where('status', 'belum_upload'));
+                    });
             } elseif ($statusBlacklist === 'tidak_diblokir') {
                 $query->whereDoesntHave('blacklists', fn ($bq) => $bq->where('aktif', true));
             }
@@ -180,6 +206,8 @@ class LpjController extends Controller
             'pendaftarans' => $pendaftarans,
             'totalPenerima' => $totalPenerima,
             'totalSudahLpj' => $totalSudahLpj,
+            'totalDisetujui' => $totalDisetujui,
+            'totalMenungguVerifikasi' => $totalMenungguVerifikasi,
             'totalBelumLpj' => $totalBelumLpj,
             'totalDiblokir' => $totalDiblokir,
         ]);

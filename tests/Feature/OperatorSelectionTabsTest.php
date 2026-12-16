@@ -37,22 +37,39 @@ class OperatorSelectionTabsTest extends TestCase
     {
         $operator = $this->kabupatenOperator();
 
-        // Tab 1 (Lolos - Default)
+        // Tab 1 (Lolos - Default Semua Jalur)
         $response = $this->actingAs($operator)->get(route('operator.selection'));
 
         $response->assertSuccessful();
         $response->assertSee('Calon Penerima Lolos (Siap Ditetapkan)');
         $response->assertSee('Daftar Berkas TMS (Gugur Administrasi / Masa Sanggah)');
-        $response->assertSee('Unduh Excel Jalur Ini');
+        $response->assertDontSee('Unduh Excel Jalur Ini');
         $response->assertSee('Unduh Semua Jalur');
         $response->assertDontSee('Unduh Excel TMS (Jalur Ini)');
 
-        // Tab 2 (TMS)
+        // Tab 1 (Lolos - Jalur Spesifik)
+        $trackResponse = $this->actingAs($operator)->get(route('operator.selection', [
+            'application_type' => ApplicationType::AKADEMIK->value,
+        ]));
+        $trackResponse->assertSuccessful();
+        $trackResponse->assertSee('Unduh Excel Jalur Ini');
+        $trackResponse->assertSee('Unduh Semua Jalur');
+
+        // Tab 2 (TMS - Default Semua Jalur)
         $tmsResponse = $this->actingAs($operator)->get(route('operator.selection', ['tab' => 'tms']));
         $tmsResponse->assertSuccessful();
-        $tmsResponse->assertSee('Unduh Excel TMS (Jalur Ini)');
+        $tmsResponse->assertDontSee('Unduh Excel TMS (Jalur Ini)');
         $tmsResponse->assertSee('Unduh TMS (Semua)');
         $tmsResponse->assertSee('Hak Sanggah Mahasiswa');
+
+        // Tab 2 (TMS - Jalur Spesifik)
+        $tmsTrackResponse = $this->actingAs($operator)->get(route('operator.selection', [
+            'tab' => 'tms',
+            'application_type' => ApplicationType::AKADEMIK->value,
+        ]));
+        $tmsTrackResponse->assertSuccessful();
+        $tmsTrackResponse->assertSee('Unduh Excel TMS (Jalur Ini)');
+        $tmsTrackResponse->assertSee('Unduh TMS (Semua)');
     }
 
     public function test_operator_kabupaten_can_view_tms_tab_with_rejection_notes(): void

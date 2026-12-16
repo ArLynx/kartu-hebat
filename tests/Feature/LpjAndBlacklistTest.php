@@ -188,7 +188,7 @@ class LpjAndBlacklistTest extends TestCase
         ]);
 
         $uploadResponse->assertRedirect();
-        $uploadResponse->assertSessionHas('success', 'Laporan Pertanggungjawaban (LPJ) susulan berhasil diunggah. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi dokumen dan pembukaan blokir akun Anda.');
+        $uploadResponse->assertSessionHas('success', 'Laporan Pertanggungjawaban (LPJ) susulan berhasil diunggah. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.');
 
         // Setelah upload: melihat status LPJ Susulan dan instruksi lapor ke Kesra
         $afterUploadView = $this->actingAs($student)->get(route('mahasiswa.lpj.index'));
@@ -794,5 +794,97 @@ class LpjAndBlacklistTest extends TestCase
         $resTM->assertOk();
         $resTM->assertSee('Mahasiswa Afirmasi Testing');
         $resTM->assertDontSee('Mahasiswa Akademik Testing');
+    }
+
+    public function test_non_akademik_recipients_are_not_counted_under_akademik_in_monitoring_lpj(): void
+    {
+        $operator = User::factory()->create([
+            'role' => UserRole::OPERATOR_KABUPATEN,
+            'two_factor_confirmed_at' => now(),
+        ]);
+
+        $village = Village::query()->firstOrFail();
+        $periode = Periode::query()->where('status', 'aktif')->firstOrFail();
+        $kategoriAkademik = KategoriBeasiswa::query()
+            ->where('application_type', \App\Enums\ApplicationType::AKADEMIK)
+            ->firstOrFail();
+        $kategoriNonAkademik = KategoriBeasiswa::query()
+            ->where('kode', 'BEASISWA-NON-AKADEMIK')
+            ->firstOrFail();
+
+        $userAkademik = User::factory()->create(['name' => 'Penerima Akademik Murni']);
+        $pAkademik = Pendaftaran::query()->create([
+            'user_id' => $userAkademik->id,
+            'periode_id' => $periode->id,
+            'kategori_beasiswa_id' => $kategoriAkademik->id,
+            'nomor_pendaftaran' => 'KH-2026-AKD-99',
+            'status' => 'approved',
+        ]);
+        DataPribadi::query()->create([
+            'pendaftaran_id' => $pAkademik->id,
+            'nama_lengkap' => 'Penerima Akademik Murni',
+            'nik' => '6212000000000091',
+            'tempat_lahir' => 'Murung Raya',
+            'tanggal_lahir' => '2003-01-01',
+            'jenis_kelamin' => 'L',
+            'agama' => 'Islam',
+            'alamat' => 'Puruk Cahu',
+            'village_id' => $village->id,
+            'provinsi' => 'Kalimantan Tengah',
+            'kabupaten' => 'Murung Raya',
+            'kecamatan' => 'Murung',
+            'desa' => 'Puruk Cahu',
+            'no_hp' => '081234567091',
+        ]);
+        $pAkademik->application()->create([
+            'nomor_pengajuan' => 'APP-2026-AKD-99',
+            'mahasiswa_id' => $userAkademik->id,
+            'periode' => $periode->nama,
+            'application_type' => \App\Enums\ApplicationType::AKADEMIK,
+            'status' => ApplicationStatus::DITERIMA,
+        ]);
+
+        $userNonAkademik = User::factory()->create(['name' => 'Penerima Non Akademik Prestasi']);
+        $pNonAkademik = Pendaftaran::query()->create([
+            'user_id' => $userNonAkademik->id,
+            'periode_id' => $periode->id,
+            'kategori_beasiswa_id' => $kategoriNonAkademik->id,
+            'nomor_pendaftaran' => 'KH-2026-NAKD-99',
+            'status' => 'approved',
+        ]);
+        DataPribadi::query()->create([
+            'pendaftaran_id' => $pNonAkademik->id,
+            'nama_lengkap' => 'Penerima Non Akademik Prestasi',
+            'nik' => '6212000000000092',
+            'tempat_lahir' => 'Murung Raya',
+            'tanggal_lahir' => '2003-02-02',
+            'jenis_kelamin' => 'P',
+            'agama' => 'Islam',
+            'alamat' => 'Puruk Cahu',
+            'village_id' => $village->id,
+            'provinsi' => 'Kalimantan Tengah',
+            'kabupaten' => 'Murung Raya',
+            'kecamatan' => 'Murung',
+            'desa' => 'Puruk Cahu',
+            'no_hp' => '081234567092',
+        ]);
+        $pNonAkademik->application()->create([
+            'nomor_pengajuan' => 'APP-2026-NAKD-99',
+            'mahasiswa_id' => $userNonAkademik->id,
+            'periode' => $periode->nama,
+            'application_type' => \App\Enums\ApplicationType::NON_AKADEMIK,
+            'status' => ApplicationStatus::DITERIMA,
+        ]);
+
+        $res = $this->actingAs($operator)->get(route('operator.lpj.index', [
+            'application_type' => 'AKADEMIK',
+        ]));
+
+        $res->assertOk();
+        $res->assertViewHas('totalPenerimaSemuaJalur', 2);
+        $res->assertViewHas('typeCounts', fn (array $counts): bool => ($counts['AKADEMIK'] ?? null) === 1
+            && ($counts['NON_AKADEMIK'] ?? null) === 1);
+        $res->assertSee('Penerima Akademik Murni');
+        $res->assertDontSee('Penerima Non Akademik Prestasi');
     }
 }

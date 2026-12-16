@@ -159,9 +159,9 @@ class LpjController extends Controller
                 ->exists();
         }
 
-        $successMessage = ($isPastDeadline || $isBlacklisted)
-            ? 'Laporan Pertanggungjawaban (LPJ) susulan berhasil diunggah. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi dokumen dan pembukaan blokir akun Anda.'
-            : 'Laporan Pertanggungjawaban (LPJ) berhasil diunggah dan sedang menunggu verifikasi Admin Kabupaten.';
+        $successMessage = $isPastDeadline
+            ? 'Laporan Pertanggungjawaban (LPJ) susulan berhasil diunggah. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.'
+            : 'Laporan Pertanggungjawaban (LPJ) berhasil diunggah dan sedang menunggu verifikasi Admin.';
 
         return back()->with('success', $successMessage);
     }

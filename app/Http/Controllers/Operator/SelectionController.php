@@ -54,18 +54,24 @@ class SelectionController extends Controller
         $selectedPeriode = $request->string('periode')->trim()->toString() ?: $defaultPeriode;
         $isCurrentPeriod = ($selectedPeriode === $activePeriodName);
 
-        $selectedType = ApplicationType::tryFrom($request->string('application_type')->toString())
-            ?? ApplicationType::AKADEMIK;
+        $selectedType = ApplicationType::tryFrom($request->string('application_type')->toString());
 
         $selectedJalurId = $request->filled('jalur_beasiswa_id') ? $request->integer('jalur_beasiswa_id') : null;
         $statusFilter = $this->normalizedStatusFilter($request->string('status_filter')->trim()->toString());
 
         $jalurBeasiswas = JalurBeasiswa::query()->where('aktif', true)->orderBy('urutan')->get();
 
-        $query = Application::query()
+        $lolosBaseQuery = Application::query()
             ->visibleTo($request->user())
             ->where('applications.periode', $selectedPeriode)
-            ->where('applications.application_type', $selectedType->value)
+            ->whereIn('applications.status', [
+                ApplicationStatus::SELEKSI_KABUPATEN->value,
+                ApplicationStatus::DITERIMA->value,
+                ApplicationStatus::DITOLAK->value,
+            ]);
+
+        $query = (clone $lolosBaseQuery)
+            ->when($selectedType, fn (Builder $builder) => $builder->where('applications.application_type', $selectedType->value))
             ->with([
                 'mahasiswa.profile.village.kecamatan',
                 'selection',
@@ -74,11 +80,6 @@ class SelectionController extends Controller
                 'pendaftaran.jalurBeasiswa',
                 'pendaftaran.pendidikan',
                 'pendaftaran.prestasis',
-            ])
-            ->whereIn('applications.status', [
-                ApplicationStatus::SELEKSI_KABUPATEN->value,
-                ApplicationStatus::DITERIMA->value,
-                ApplicationStatus::DITOLAK->value,
             ]);
 
         if ($statusFilter === 'diterima') {
@@ -124,8 +125,11 @@ class SelectionController extends Controller
             ->whereHas('application', function ($appQuery) use ($request, $selectedType, $selectedJalurId, $selectedPeriode): void {
                 $appQuery
                     ->visibleTo($request->user())
-                    ->where('periode', $selectedPeriode)
-                    ->where('application_type', $selectedType->value);
+                    ->where('periode', $selectedPeriode);
+
+                if ($selectedType) {
+                    $appQuery->where('application_type', $selectedType->value);
+                }
 
                 if ($selectedJalurId) {
                     $appQuery->whereHas('pendaftaran', fn ($p) => $p->where('jalur_beasiswa_id', $selectedJalurId));
@@ -150,14 +154,7 @@ class SelectionController extends Controller
 
         $rawCountsBase = $activeTab === 'tms'
             ? (clone $tmsBaseQuery)
-            : Application::query()
-                ->visibleTo($request->user())
-                ->where('applications.periode', $selectedPeriode)
-                ->whereIn('applications.status', [
-                    ApplicationStatus::SELEKSI_KABUPATEN->value,
-                    ApplicationStatus::DITERIMA->value,
-                    ApplicationStatus::DITOLAK->value,
-                ]);
+            : (clone $lolosBaseQuery);
 
         $rawCounts = $rawCountsBase
             ->leftJoin('pendaftarans', 'pendaftarans.id', '=', 'applications.pendaftaran_id')
@@ -176,37 +173,42 @@ class SelectionController extends Controller
             ],
         );
 
-        $jalurCounts = $rawCounts
-            ->where('application_type', $selectedType->value)
-            ->filter(fn ($row) => $row->jalur_beasiswa_id !== null)
-            ->pluck('total', 'jalur_beasiswa_id');
+        $allTracksCurrentTabCount = (int) $typeCounts->sum();
+        $allTracksUktTotal = (float) $rawCounts->sum('total_ukt');
 
-        $jalurUktTotals = $rawCounts
-            ->where('application_type', $selectedType->value)
+        $jalurSourceRows = $selectedType
+            ? $rawCounts->where('application_type', $selectedType->value)
+            : $rawCounts;
+
+        $jalurCounts = $jalurSourceRows
             ->filter(fn ($row) => $row->jalur_beasiswa_id !== null)
-            ->pluck('total_ukt', 'jalur_beasiswa_id')
-            ->map(fn ($total): float => (float) $total);
+            ->groupBy('jalur_beasiswa_id')
+            ->map(fn ($rows): int => (int) $rows->sum('total'));
+
+        $jalurUktTotals = $jalurSourceRows
+            ->filter(fn ($row) => $row->jalur_beasiswa_id !== null)
+            ->groupBy('jalur_beasiswa_id')
+            ->map(fn ($rows): float => (float) $rows->sum('total_ukt'));
+
+        $allTracksLolosCount = $activeTab === 'lolos'
+            ? $allTracksCurrentTabCount
+            : (clone $lolosBaseQuery)->count();
 
         $lolosCurrentTrackCount = $activeTab === 'lolos'
             ? ($selectedJalurId
                 ? (int) ($jalurCounts[$selectedJalurId] ?? 0)
-                : (int) ($typeCounts[$selectedType->value] ?? 0))
-            : Application::query()
-                ->visibleTo($request->user())
-                ->where('applications.periode', $selectedPeriode)
-                ->where('applications.application_type', $selectedType->value)
-                ->whereIn('applications.status', [
-                    ApplicationStatus::SELEKSI_KABUPATEN->value,
-                    ApplicationStatus::DITERIMA->value,
-                    ApplicationStatus::DITOLAK->value,
-                ])
+                : ($selectedType
+                    ? (int) ($typeCounts[$selectedType->value] ?? 0)
+                    : $allTracksLolosCount))
+            : (clone $lolosBaseQuery)
+                ->when($selectedType, fn ($q) => $q->where('applications.application_type', $selectedType->value))
                 ->when($selectedJalurId, fn ($q) => $q->whereHas('pendaftaran', fn ($p) => $p->where('jalur_beasiswa_id', $selectedJalurId)))
                 ->count();
 
         $selectedJalur = $selectedJalurId ? $jalurBeasiswas->firstWhere('id', $selectedJalurId) : null;
 
         $currentTrackTmsBase = (clone $tmsBaseQuery)
-            ->where('applications.application_type', $selectedType->value);
+            ->when($selectedType, fn (Builder $builder) => $builder->where('applications.application_type', $selectedType->value));
 
         if ($selectedJalurId) {
             $currentTrackTmsBase->whereHas('pendaftaran', fn ($p) => $p->where('jalur_beasiswa_id', $selectedJalurId));
@@ -245,21 +247,39 @@ class SelectionController extends Controller
         $hasReopenedSanggahan = Application::query()
             ->visibleTo($request->user())
             ->where('applications.periode', $selectedPeriode)
-            ->where('applications.application_type', $selectedType->value)
+            ->when($selectedType, fn (Builder $builder) => $builder->where('applications.application_type', $selectedType->value))
             ->whereHas('sanggahan', fn ($sanggahan) => $sanggahan
                 ->where('status', SanggahanStatus::DIKABULKAN->value))
             ->exists();
 
+        $quota = $selectedType
+            ? $this->quotaResolver->forType($selectedType, $selectedPeriode)
+            : collect(ApplicationType::cases())->sum(
+                fn (ApplicationType $type): int => $this->quotaResolver->forType($type, $selectedPeriode)
+            );
+
+        $currentScopeAllJalurUkt = $selectedType
+            ? (float) ($typeUktTotals[$selectedType->value] ?? 0)
+            : $allTracksUktTotal;
+
+        $applicationsQuery = $query
+            ->leftJoin('selections', 'selections.application_id', '=', 'applications.id')
+            ->leftJoin('pendaftarans', 'pendaftarans.id', '=', 'applications.pendaftaran_id')
+            ->select('applications.*');
+
+        if (! $selectedType) {
+            $applicationsQuery->orderBy('applications.application_type');
+        }
+
         return view('operator.selection', [
             'activeTab' => $activeTab,
             'lolosCurrentTrackCount' => $lolosCurrentTrackCount,
+            'allTracksLolosCount' => $allTracksLolosCount,
+            'allTracksCurrentTabCount' => $allTracksCurrentTabCount,
             'currentTrackTmsCount' => $currentTrackTmsCount,
             'allTracksTmsCount' => $allTracksTmsCount,
             'tmsApplications' => $tmsApplications,
-            'applications' => $query
-                ->leftJoin('selections', 'selections.application_id', '=', 'applications.id')
-                ->leftJoin('pendaftarans', 'pendaftarans.id', '=', 'applications.pendaftaran_id')
-                ->select('applications.*')
+            'applications' => $applicationsQuery
                 ->orderByRaw('COALESCE(pendaftarans.jalur_beasiswa_id, 0), COALESCE(selections.rank, 999999)')
                 ->paginate(20)
                 ->withQueryString(),
@@ -271,11 +291,14 @@ class SelectionController extends Controller
             'typeUktTotals' => $typeUktTotals,
             'jalurUktTotals' => $jalurUktTotals,
             'selectedJalur' => $selectedJalur,
+            'currentScopeAllJalurUkt' => $currentScopeAllJalurUkt,
             'totalCurrentTypeUkt' => $selectedJalurId
                 ? (float) ($jalurUktTotals[$selectedJalurId] ?? 0)
-                : (float) ($typeUktTotals[$selectedType->value] ?? 0),
-            'totalCurrentTypeCount' => (int) ($typeCounts[$selectedType->value] ?? 0),
-            'quota' => $this->quotaResolver->forType($selectedType, $selectedPeriode),
+                : $currentScopeAllJalurUkt,
+            'totalCurrentTypeCount' => $selectedType
+                ? (int) ($typeCounts[$selectedType->value] ?? 0)
+                : $allTracksCurrentTabCount,
+            'quota' => $quota,
             'jalurBeasiswas' => $jalurBeasiswas,
             'acceptedCount' => (clone $countySelections)
                 ->where(function ($q) {

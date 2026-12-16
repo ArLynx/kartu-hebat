@@ -37,7 +37,7 @@
                             </h3>
                         </div>
                         <p class="mt-2 text-sm text-rose-900 leading-relaxed font-medium">
-                            <strong>Perhatian:</strong> Selama status LPJ Anda belum berstatus <strong>"Disetujui"</strong>, sistem secara otomatis menangguhkan NIK Anda sehingga Anda <strong>tidak dapat mengajukan pendaftaran beasiswa di seluruh periode berikutnya</strong>.
+                            <strong>Perhatian:</strong> Selama Laporan Pertanggungjawaban (LPJ) Anda belum berstatus <strong>"Disetujui"</strong>, Anda <strong>belum dapat mengikuti pendaftaran pada periode berikutnya</strong>.
                         </p>
                         @if($activeBlacklist?->alasan)
                             <div class="mt-2.5 rounded-lg bg-white/90 border border-rose-200 p-2.5 text-xs text-rose-950">
@@ -45,14 +45,26 @@
                                 <span class="italic text-slate-700">{{ $activeBlacklist->alasan }}</span>
                             </div>
                         @endif
-                        @if($lpj && $lpj->status === 'menunggu_verifikasi')
-                            <p class="mt-2 text-xs font-semibold text-rose-950">
-                                Berkas LPJ susulan Anda telah terkirim ke sistem. Mohon segera melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> agar berkas dapat diverifikasi dan blokir akun pendaftaran Anda dibuka.
-                            </p>
+                        @if($isPastDeadline)
+                            @if($lpj && $lpj->status === 'menunggu_verifikasi')
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Berkas LPJ susulan Anda telah terkirim ke sistem. Mohon segera melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.
+                                </p>
+                            @else
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Silakan unggah berkas bukti pembayaran UKT / LPJ yang valid di bawah ini. Setelah berhasil mengunggah, mohon melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.
+                                </p>
+                            @endif
                         @else
-                            <p class="mt-2 text-xs font-semibold text-rose-950">
-                                Silakan unggah berkas bukti pembayaran UKT / LPJ yang valid di bawah ini. Setelah berhasil mengunggah, silakan melapor diri ke <strong>Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya</strong> untuk verifikasi berkas dan pembukaan blokir akun pendaftaran Anda.
-                            </p>
+                            @if($lpj && $lpj->status === 'menunggu_verifikasi')
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Berkas perbaikan LPJ Anda telah terkirim ke sistem dan sedang menunggu pemeriksaan ulang oleh Admin.
+                                </p>
+                            @else
+                                <p class="mt-2 text-xs font-semibold text-rose-950">
+                                    Silakan unggah ulang berkas bukti pembayaran UKT / LPJ yang sesuai di bawah ini agar dapat diverifikasi kembali oleh Admin.
+                                </p>
+                            @endif
                         @endif
                     </div>
                 </div>
@@ -112,12 +124,12 @@
                             <p class="mt-0.5 text-emerald-600 font-semibold">● Kewajiban LPJ Selesai (Berkas Disetujui)</p>
                             <p class="mt-0.5 text-[11px] text-slate-500">Anda telah menyelesaikan kewajiban LPJ periode ini dan bebas mendaftar di periode berikutnya.</p>
                         @elseif($lpj && $lpj->status === 'menunggu_verifikasi')
-                            @if($isPastDeadline || $isBlacklisted)
+                            @if($isPastDeadline)
                                 <p class="mt-0.5 text-purple-600 font-semibold">● Berkas LPJ Susulan Telah Dikirim — Menunggu Verifikasi</p>
-                                <p class="mt-0.5 text-[11px] text-purple-900 font-medium">Berkas telah terkirim ke sistem. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi dan pembukaan blokir akun.</p>
+                                <p class="mt-0.5 text-[11px] text-purple-900 font-medium">Berkas telah terkirim ke sistem. Mohon segera melapor diri ke Bagian Kesejahteraan Rakyat (Kesra) Sekretariat Daerah Kabupaten Murung Raya untuk proses verifikasi berkas dan pemulihan hak pendaftaran pada periode berikutnya.</p>
                             @else
                                 <p class="mt-0.5 text-purple-600 font-semibold">● Berkas LPJ Telah Dikirim — Menunggu Verifikasi Admin</p>
-                                <p class="mt-0.5 text-[11px] text-slate-500">Bukti pembayaran UKT Anda sedang dalam antrean pemeriksaan oleh Admin Kabupaten.</p>
+                                <p class="mt-0.5 text-[11px] text-slate-500">Bukti pembayaran UKT Anda sedang dalam antrean pemeriksaan oleh Admin.</p>
                             @endif
                         @elseif($lpj && $lpj->status === 'ditolak')
                             <p class="mt-0.5 text-rose-600 font-semibold">● Berkas Perlu Perbaikan — Wajib Unggah Ulang Berkas yang Sesuai</p>
@@ -138,6 +150,11 @@
                     <p class="mt-1 font-bold text-slate-800">
                         {{ $pendaftaran->pendidikan?->universitas ?? '-' }}
                     </p>
+                    @if($pendaftaran->pendidikan?->fakultas)
+                        <p class="text-slate-600">
+                            {{ $pendaftaran->pendidikan->fakultas }}
+                        </p>
+                    @endif
                     <p class="text-slate-600">
                         {{ $pendaftaran->pendidikan?->program_studi ?? '-' }} (Sem {{ $pendaftaran->pendidikan?->semester ?? '-' }})
                     </p>
@@ -147,7 +164,7 @@
             {{-- CATATAN VERIFIKASI (JIKA PERLU PERBAIKAN) --}}
             @if($lpj && $lpj->status === 'ditolak' && $lpj->catatan)
                 <div class="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
-                    <p class="font-bold">Catatan Perbaikan dari Admin Kabupaten:</p>
+                    <p class="font-bold">Catatan Perbaikan dari Admin:</p>
                     <p class="mt-1 text-slate-700">{{ $lpj->catatan }}</p>
                 </div>
             @endif

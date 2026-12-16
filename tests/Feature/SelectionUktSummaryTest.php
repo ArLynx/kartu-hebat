@@ -130,6 +130,51 @@ class SelectionUktSummaryTest extends TestCase
         $response->assertSee('Rp 4.000.000');
     }
 
+    public function test_selection_page_defaults_to_all_tracks_with_combined_ms_total_and_ukt(): void
+    {
+        $akademik = $this->candidate(ApplicationType::AKADEMIK, $this->reguler, 2000000);
+        $tidakMampuReguler = $this->candidate(ApplicationType::TIDAK_MAMPU, $this->reguler, 3000000);
+        $tidakMampuNonReguler = $this->candidate(ApplicationType::TIDAK_MAMPU, $this->nonReguler, 5000000);
+
+        $response = $this->actingAs($this->operator)->get(route('operator.selection'));
+
+        $response->assertSuccessful();
+        $response->assertViewHas('selectedType', null);
+        $response->assertViewHas('allTracksLolosCount', 3);
+        $response->assertViewHas('totalCurrentTypeUkt', 10000000.0);
+        $response->assertSee('Pilih Jenis / Jalur Beasiswa:');
+        $response->assertSee('Semua Jalur');
+        $response->assertSee('Total Calon Penerima MS Semua Jalur');
+        $response->assertSee('Total UKT Semua Jalur');
+        $response->assertSee('Rp 10.000.000');
+        $response->assertSee('UKT: Rp 5.000.000');
+        $response->assertSee($akademik->nomor_pengajuan);
+        $response->assertSee($tidakMampuReguler->nomor_pengajuan);
+        $response->assertSee($tidakMampuNonReguler->nomor_pengajuan);
+    }
+
+    public function test_selection_page_tms_tab_works_in_all_tracks_mode(): void
+    {
+        $tmsAkademik = $this->candidate(ApplicationType::AKADEMIK, $this->reguler, 2500000);
+        $tmsAkademik->update(['status' => ApplicationStatus::TMS]);
+
+        $tmsTidakMampu = $this->candidate(ApplicationType::TIDAK_MAMPU, $this->nonReguler, 3500000);
+        $tmsTidakMampu->update(['status' => ApplicationStatus::TMS]);
+
+        $response = $this->actingAs($this->operator)->get(route('operator.selection', [
+            'tab' => 'tms',
+        ]));
+
+        $response->assertSuccessful();
+        $response->assertViewHas('selectedType', null);
+        $response->assertViewHas('currentTrackTmsCount', 2);
+        $response->assertViewHas('allTracksTmsCount', 2);
+        $response->assertSee('Semua Jalur');
+        $response->assertSee('Total Berkas TMS Semua Jalur');
+        $response->assertSee($tmsAkademik->nomor_pengajuan);
+        $response->assertSee($tmsTidakMampu->nomor_pengajuan);
+    }
+
     private function candidate(
         ApplicationType $type,
         JalurBeasiswa $jalur,
